@@ -9,6 +9,42 @@ published under the `beta` dist-tag; a plain version, under `latest`.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-30
+
+The Support Agent can now hand a visitor to your team in your own Discord server, from the
+terminal and from your coding agent: `nxis agents handoff discord`, and four new tools in
+`nxis mcp serve`. Nothing else changes for existing commands.
+
+### Added
+
+- **`nxis agents handoff discord connect|status|test|disconnect`**: when a visitor asks the
+  Support Agent for a person, it opens a thread in a channel of your own Discord server, where
+  your team answers. `connect` prints (and opens, unless `--no-open`) the link that adds NxisAI's
+  bot, waits while you add it (Ctrl-C stops; the link works for 10 minutes), then sets the
+  channel: `--channel <name|id>`, a pick from the server's text channels on a terminal, or
+  `channel_needed` (exit 2) with the `channels`. On a connected server it changes the channel,
+  `--label`, `--hours "mon-fri 09:00-17:00"` with `--time-zone`, and `--share-transcript` /
+  `--no-share-transcript`. `--no-wait` prints the link and stops (`discord_install_pending`,
+  exit 2); under `--json`, `connect` prints the link as one line (`"event": "install_url"`) before
+  it waits. `--callback-url <url>` finishes connecting from the address of the page Discord opened
+  afterwards, when that page didn't. `status` shows Not connected, Pick a channel, Connected to
+  #channel, or Discord disconnected with the problem; `test` exits 1 when the test message isn't
+  sent; `disconnect` asks first (`--yes`).
+- **Discord handoff tools in `nxis mcp serve`**: `nxis_discord_handoff_status`,
+  `nxis_connect_discord_handoff` (the install link shown to you through your agent, then the
+  channel as a choice), `nxis_test_discord_handoff` and `nxis_disconnect_discord_handoff`. Changing
+  a connected server's settings, a test message and a disconnect are confirmed with you first.
+- When NxisAI is slow to answer, the Discord handoff commands try a read again for up to about 45
+  seconds ("Starting up, this can take up to a minute…"), then stop with `starting_up` (exit 1). A
+  change is never sent twice: when its answer is lost, the handoff is read back, and the command
+  succeeds when the change is there, or stops with `not_confirmed` (exit 1).
+- New `--json` reasons: `discord_not_ready`, `discord_not_connected`, `channel_needed`,
+  `discord_install_pending`, `discord_install_declined`, `discord_connect_timeout`,
+  `discord_handoff_not_found`, `discord_test_failed`, `channel_not_found`, `ambiguous_channel`,
+  `invalid_argument`, `invalid_callback_url`, `invalid_hours`, `invalid_time_zone`,
+  `missing_time_zone`, `missing_hours`, `missing_channel`, `label_too_long`, `starting_up` and
+  `not_confirmed`.
+
 ## [0.2.0] - 2026-11-24
 
 The first release on npm's `latest` dist-tag since 0.1.0-beta.2. Upgrading from it also brings

@@ -16,6 +16,8 @@ export interface Asker {
   interactive: boolean;
   /** @returns True for an explicit yes. */
   confirm(question: string): Promise<boolean>;
+  /** @returns The answer to an open question, trimmed; "" for none. Askers that only confirm leave it out. */
+  ask?(question: string): Promise<string>;
 }
 
 /** @returns True when the answer is an explicit yes. Anything else, including nothing, is no. */
@@ -29,19 +31,26 @@ export const terminalAsker: Asker = {
     return process.stdin.isTTY === true && process.stderr.isTTY === true;
   },
   async confirm(question) {
-    const rl = createInterface({ input: process.stdin, output: process.stderr });
-    try {
-      // stdin closing before an answer (Ctrl-D) is a no, not a hang.
-      const answer = await new Promise<string>((resolve) => {
-        rl.once("close", () => resolve(""));
-        rl.question(`${question} [y/N] `).then(resolve, () => resolve(""));
-      });
-      return isYes(answer);
-    } finally {
-      rl.close();
-    }
+    return isYes(await readLine(`${question} [y/N] `));
+  },
+  async ask(question) {
+    return (await readLine(`${question} `)).trim();
   },
 };
+
+/** Reads one line from stdin, the question on stderr. */
+async function readLine(prompt: string): Promise<string> {
+  const rl = createInterface({ input: process.stdin, output: process.stderr });
+  try {
+    // stdin closing before an answer (Ctrl-D) is no answer, not a hang.
+    return await new Promise<string>((resolve) => {
+      rl.once("close", () => resolve(""));
+      rl.question(prompt).then(resolve, () => resolve(""));
+    });
+  } finally {
+    rl.close();
+  }
+}
 
 /** What a command shows, and says, when it asks for a yes. */
 export interface Confirmation {

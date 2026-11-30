@@ -73,6 +73,7 @@ import {
   cmdAgentsCatalogEntry,
   LEGACY_AGENTS,
 } from "./agents-by-id.js";
+import { runHandoff } from "./discord-handoff.js";
 
 /** The service's limits, checked here first so the error names the flag. */
 export const LIMITS = {
@@ -98,6 +99,7 @@ const USAGE = {
   policy: "`nxis agents policy set <file.json | ->` or `nxis agents policy show [--instructions]`",
   transcripts: "`nxis agents transcripts list|show|export|delete|settings|webhook`",
   dpa: "`nxis agents dpa` or `nxis agents dpa accept [--entity <name>] [--yes]`",
+  handoff: "`nxis agents handoff discord connect|status|test|disconnect`",
 } as const;
 
 /** The hosted agents the older path knows. */
@@ -202,6 +204,9 @@ export async function runHostedAgents(ctx: Ctx, args: string[], flags: Flags, as
     case "transcripts":
       await runTranscripts(ctx, args.slice(1), flags);
       return;
+    case "handoff":
+      await runHandoff(ctx, args.slice(1), flags, { asker });
+      return;
     case "dpa": {
       if (target === undefined) {
         await cmdAgentsDpa(ctx);
@@ -217,7 +222,7 @@ export async function runHostedAgents(ctx: Ctx, args: string[], flags: Flags, as
       throw new CliError(
         // Semicolons, since some usages already carry their own "or".
         `Try one of: ${USAGE.status}; ${USAGE.catalog}; ${USAGE.enable}; ${USAGE.configure}; ${USAGE.disable}; ` +
-          `${USAGE.pause}; ${USAGE.resume}; ${USAGE.brand}; ${USAGE.policy}; ${USAGE.transcripts}; ${USAGE.dpa}.`,
+          `${USAGE.pause}; ${USAGE.resume}; ${USAGE.brand}; ${USAGE.policy}; ${USAGE.transcripts}; ${USAGE.dpa}; ${USAGE.handoff}.`,
         { reason: "unknown_command" },
       );
   }

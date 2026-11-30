@@ -29,6 +29,10 @@
  *   is changed unasked.
  * - `nxis_disable_agent`, `nxis_resume_agents` and `nxis_agents_brand`: what visitors meet changes.
  *   A pause (`nxis_pause_agents`) is never asked about: it is the safe direction.
+ * - `nxis_connect_discord_handoff` on a server already connected, `nxis_test_discord_handoff` and
+ *   `nxis_disconnect_discord_handoff`: where visitors are handed, a message the team sees, or the
+ *   handoff stopping. Connecting a server isn't asked about: the user adds the bot on Discord's
+ *   page, and picks the channel.
  *
  * The question names what is at stake: the plan's count and price, how many records would go
  * live, the webhook's host, the site. Only an explicit accept, with the box ticked, lets the call
@@ -51,6 +55,7 @@ import { noGuide, refused, type Guide } from "../guide.js";
 import { checkCredits, readBalanceMilli } from "../guided/credits.js";
 import { chooseScope, siteClusters } from "../guided/scope.js";
 import { prepareAgentCall, type AgentPrep, type AgentRiskKind } from "../guided/agents.js";
+import { prepareDiscordCall, type DiscordPrep, type DiscordRiskKind } from "../guided/discord.js";
 
 /** The kinds of call that need a person's yes. */
 export type RiskKind =
@@ -64,11 +69,17 @@ export type RiskKind =
   | "connection_delete"
   | "connection_route"
   | "org_create"
-  | AgentRiskKind;
+  | AgentRiskKind
+  | DiscordRiskKind;
 
 /** @returns True for the hosted agent calls. */
 function isAgentRisk(kind: RiskKind): kind is AgentRiskKind {
   return kind.startsWith("agent_");
+}
+
+/** @returns True for the Discord handoff calls. */
+function isDiscordRisk(kind: RiskKind): kind is DiscordRiskKind {
+  return kind.startsWith("discord_");
 }
 
 /** @returns What makes this call risky, or null for one that needs no confirmation. */
@@ -106,6 +117,12 @@ export function riskOf(tool: Pick<ToolDef, "name">, args: Record<string, unknown
       return "agent_resume";
     case "nxis_agents_brand":
       return "agent_brand";
+    case "nxis_connect_discord_handoff":
+      return "discord_connect";
+    case "nxis_test_discord_handoff":
+      return "discord_test";
+    case "nxis_disconnect_discord_handoff":
+      return "discord_disconnect";
     default:
       return null;
   }
@@ -128,6 +145,9 @@ const TERMINAL_COMMAND: Record<RiskKind, string> = {
   agent_disable: "nxis agents disable",
   agent_resume: "nxis agents resume",
   agent_brand: "nxis agents brand",
+  discord_connect: "nxis agents handoff discord connect",
+  discord_test: "nxis agents handoff discord test",
+  discord_disconnect: "nxis agents handoff discord disconnect",
 };
 
 /** @returns The terminal command for this call: the agent's id after an agent command. */
@@ -177,6 +197,8 @@ export async function describeRisk(
   readPlan: ReturnType<typeof planShape> | null = null,
   /** An agent call's question, when already read. */
   agentPrep: AgentPrep | null = null,
+  /** A Discord call's question, when already read. */
+  discordPrep: DiscordPrep | null = null,
 ): Promise<Confirmation> {
   // An organization has no site, and may be the first thing there is.
   if (kind === "org_create") return describeOrgCreate(ctx, args);
@@ -189,6 +211,11 @@ export async function describeRisk(
 
   if (isAgentRisk(kind)) {
     const prep = agentPrep ?? (await prepareAgentCall(ctx, kind, args, null));
+    const c = prep.describe(host);
+    return { kind, message: c.message, details: { ...base, ...c.details } };
+  }
+  if (isDiscordRisk(kind)) {
+    const prep = discordPrep ?? (await prepareDiscordCall(ctx, kind, args));
     const c = prep.describe(host);
     return { kind, message: c.message, details: { ...base, ...c.details } };
   }
@@ -486,9 +513,15 @@ export async function confirmRisky(
     args = agentPrep.args;
     if (agentPrep.skip) return { asked: false, args };
   }
+  // A Discord call: the target read, and nothing asked when nothing at stake changes.
+  let discordPrep: DiscordPrep | null = null;
+  if (isDiscordRisk(kind)) {
+    discordPrep = await prepareDiscordCall(ctx, kind, args);
+    if (discordPrep.skip) return { asked: false, args };
+  }
   if (!ask && opts.allowUnconfirmed) return { asked: false, args };
 
-  const c = await describeRisk(ctx, kind, args, provisioning, plan, agentPrep);
+  const c = await describeRisk(ctx, kind, args, provisioning, plan, agentPrep, discordPrep);
   const terminal = terminalCommandOf(kind, args);
 
   if (!ask) {

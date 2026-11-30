@@ -15,6 +15,12 @@ export interface Io {
   note: (line: string) => void;
   /** The result. Exactly one per command. */
   emit: (payload: Record<string, unknown>, human: () => string) => void;
+  /**
+   * Under --json, one line of JSON on stdout before the result, for a command that waits on the
+   * user and has something to show them first (`agents handoff discord connect`'s install link).
+   * Nothing otherwise: the command says it with `note`.
+   */
+  event?: (payload: Record<string, unknown>) => void;
 }
 
 /** Creates the output helper for this invocation. */
@@ -27,6 +33,9 @@ export function createIo(json: boolean): Io {
     emit: (payload, human) => {
       if (json) process.stdout.write(`${JSON.stringify(payload, null, 2)}\n`);
       else process.stdout.write(`${human()}\n`);
+    },
+    event: (payload) => {
+      if (json) process.stdout.write(`${JSON.stringify(payload)}\n`);
     },
   };
 }

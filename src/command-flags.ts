@@ -149,6 +149,12 @@ export const COMMAND_FLAGS: Readonly<Record<string, CommandSpec>> = {
   "agents transcripts webhook set": { flags: ["keep-secret"] },
   "agents transcripts webhook remove": { flags: [] },
   "agents transcripts webhook status": { flags: [] },
+  "agents handoff discord connect": {
+    flags: ["channel", "label", "hours", "time-zone", "share-transcript", "no-share-transcript", "no-wait", "callback-url"],
+  },
+  "agents handoff discord status": { flags: [] },
+  "agents handoff discord test": { flags: [] },
+  "agents handoff discord disconnect": { flags: [] },
 };
 
 /**

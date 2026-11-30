@@ -184,6 +184,20 @@ Hosted agents (by catalog id: page, support, quote, booking ...; changes reach t
                              --keep-secret changes the URL only
   agents transcripts webhook remove|status
                              Remove the webhook and its secret, or show how deliveries are going
+  agents handoff discord connect [--channel <name|id>] [--label <text>]
+                [--hours <spec>] [--time-zone <zone>] [--share-transcript | --no-share-transcript]
+                [--no-wait] [--callback-url <url>]
+                             Let the Support Agent hand visitors to your team in your Discord
+                             server: prints the link that adds NxisAI's bot, waits while you add
+                             it, then sets the channel (asks on a terminal). On a connected
+                             server, changes the channel, label, hours or transcript sharing.
+                             --callback-url finishes from the page Discord opened afterwards
+  agents handoff discord status
+                             Connected or not, the server and channel, label, hours, last test
+  agents handoff discord test
+                             Post a test message in the channel (exit 1 when it isn't sent)
+  agents handoff discord disconnect [--yes]
+                             Stop handing visitors to Discord; asks first
 
 Other
   whoami                     Who is signed in
@@ -200,10 +214,10 @@ Options
   --org <id>                 Act on this organization instead of the saved one
   --site <id|domain>         Act on this site instead of the saved one
   --profile <name>           A name for the environment --api points at, shown by \`nxis status\`
-  --no-open                  Print payment links instead of opening a browser
+  --no-open                  Print payment and Discord links instead of opening a browser
   --timeout <minutes>        How long to wait for a payment (default 15), a crawl (30) or a batch (60)
   --yes                      Skip the confirmation (autofill submit, publish, agents transcripts delete,
-                             agents dpa accept), and ask nothing else: without it, a terminal offers
+                             agents dpa accept, agents handoff discord disconnect), and ask nothing else: without it, a terminal offers
                              to sign in, buy credits, pick the pages a batch covers, or accept the
                              agreement, when a command needs it
   --help                     This text

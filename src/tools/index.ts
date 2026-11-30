@@ -61,6 +61,7 @@ import { listTypes, query } from "./reads.js";
 import { CONNECTION_TOOLS } from "./connections.js";
 import { SETUP_TOOLS } from "./setup.js";
 import { AGENT_TOOLS } from "./agents.js";
+import { DISCORD_TOOLS } from "./discord.js";
 import { ORG_TOOLS } from "./orgs.js";
 
 export * from "./define.js";
@@ -69,6 +70,7 @@ export * from "./reads.js";
 export * from "./connections.js";
 export * from "./setup.js";
 export * from "./agents.js";
+export * from "./discord.js";
 export * from "./orgs.js";
 export {
   findSite,
@@ -110,6 +112,7 @@ export const TOOLS: readonly ToolDef[] = [
   aioFiles,
   listInApp,
   ...AGENT_TOOLS,
+  ...DISCORD_TOOLS,
   listTypes,
   query,
 ];

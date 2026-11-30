@@ -245,7 +245,7 @@ function expectOnlyFrames(stdout: string): void {
 }
 
 describe("nxis mcp serve", () => {
-  it("lists all 35 tools with the server's names and schemas, and their annotations", async () => {
+  it("lists all 39 tools with the server's names and schemas, and their annotations", async () => {
     const s = await serve();
     try {
       expect(s.client.getServerVersion()?.name).toBe("nxis-onboarding");
@@ -254,7 +254,7 @@ describe("nxis mcp serve", () => {
 
       const { tools } = await s.client.listTools();
       expect(tools.map((t) => t.name)).toEqual(TOOLS.map((t) => t.name));
-      expect(tools).toHaveLength(35);
+      expect(tools).toHaveLength(39);
       for (const tool of tools) {
         const def = TOOLS.find((t) => t.name === tool.name)!;
         expect(tool.description).toBe(def.description);

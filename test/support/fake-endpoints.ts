@@ -42,7 +42,7 @@ export interface AuthSeen {
 }
 
 /** How the fake authorization service answers one request: a status and a JSON body. */
-type AuthResponder = (req: AuthSeen) => { status: number; body?: unknown };
+type AuthResponder = (req: AuthSeen) => { status: number; body?: unknown; headers?: Record<string, string> };
 
 /** What the fake answers, and what it saw. */
 export const fake = {
@@ -141,7 +141,7 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const seen: AuthSeen = { method: req.method ?? "", url, body: await readBody(req) };
     fake.sitesCalls.push(seen);
     const answer = fake.sites?.(seen) ?? { status: 404 };
-    res.writeHead(answer.status, { "content-type": "application/json" });
+    res.writeHead(answer.status, { "content-type": "application/json", ...answer.headers });
     res.end(answer.body === undefined ? "" : JSON.stringify(answer.body));
     return;
   }
@@ -244,11 +244,13 @@ export interface Emitted {
   json: Record<string, unknown>;
   text: string;
   notes: string[];
+  /** What the command printed before its result under `--json` (`Io.event`). */
+  events: Record<string, unknown>[];
 }
 
 /** A command context on the fake, acting on site-1, that captures what the command emits. */
 export function capture(overrides: Partial<Ctx> = {}): { ctx: Ctx; out: Emitted } {
-  const out: Emitted = { json: {}, text: "", notes: [] };
+  const out: Emitted = { json: {}, text: "", notes: [], events: [] };
   const io: Io = {
     json: true,
     note: (line) => out.notes.push(line),
@@ -256,6 +258,7 @@ export function capture(overrides: Partial<Ctx> = {}): { ctx: Ctx; out: Emitted 
       out.json = payload;
       out.text = human();
     },
+    event: (payload) => out.events.push(payload),
   };
   const ctx: Ctx = {
     config: resolveConfig({ api: base }),

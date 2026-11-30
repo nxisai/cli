@@ -79,6 +79,96 @@ export interface RequestOptions {
   timeoutMs?: number;
   /** Treated as success and returned as null rather than throwing. */
   allow404?: boolean;
+  /**
+   * What to do when the service answers that it is still starting (see {@link isStartingUp}).
+   *
+   * @remarks
+   * Left out, such an answer fails as any other does. `retry` is for a call that is safe to send
+   * again: a read, or a write the service documents as safe to repeat. It waits and tries again on
+   * {@link STARTING_UP_SCHEDULE_MS}, and gives up with `starting_up` (exit 1). `report` is for a
+   * write that may already have run: it is never sent again, and fails at once with `starting_up`
+   * and `may_have_run: true`, for the caller to read the state back and say what happened.
+   */
+  startingUp?: StartingUpPolicy;
+}
+
+/** How {@link request} treats a service that is still starting. */
+export interface StartingUpPolicy {
+  mode: "retry" | "report";
+  /** Called before each wait, so a command can say it is starting up. */
+  onRetry?: (info: { retry: number; delayMs: number; status: number }) => void;
+  /** Waits; replaced in tests. */
+  sleep?: (ms: number) => Promise<void>;
+  /** The clock, in ms; replaced in tests. */
+  now?: () => number;
+}
+
+/** What a person reads once a call is being tried again. */
+export const STARTING_UP_MESSAGE = "Starting up, this can take up to a minute…";
+
+/** What a call that is still starting says when it gives up. */
+export const STARTING_UP_GAVE_UP = "NxisAI is taking longer than usual to respond. Try again in a moment.";
+
+/** The waits between tries, in ms; the last one repeats. */
+export const STARTING_UP_SCHEDULE_MS = [2_000, 4_000, 8_000] as const;
+
+/** No wait is started that would end later than this after the first try, in ms. */
+export const STARTING_UP_MAX_MS = 45_000;
+
+const STARTING_TEXT = /upstream request timeout|no healthy upstream|upstream connect error/i;
+const STARTING_STATUS = new Set([502, 503, 504]);
+/** gRPC UNAVAILABLE and DEADLINE_EXCEEDED, by number or name. */
+const STARTING_CODES = new Set<unknown>([14, 4, "UNAVAILABLE", "DEADLINE_EXCEEDED"]);
+
+/**
+ * Whether an answer means the service is still starting, and is worth asking again shortly.
+ *
+ * @remarks
+ * HTTP 502, 503 or 504; any other 5xx whose body says `upstream request timeout`, `no healthy
+ * upstream` or `upstream connect error`, or carries the gRPC code UNAVAILABLE or
+ * DEADLINE_EXCEEDED; and no answer at all (status 0: a timeout or a network error). A 2xx or a
+ * 4xx is a real answer, whatever its body says.
+ */
+export function isStartingUp(status: number, body = ""): boolean {
+  if (!status) return true;
+  if (status < 500) return false;
+  if (STARTING_STATUS.has(status) || STARTING_TEXT.test(body)) return true;
+  try {
+    const parsed: unknown = JSON.parse(body);
+    if (!parsed || typeof parsed !== "object") return false;
+    const obj = parsed as Record<string, unknown>;
+    const err = obj["error"] && typeof obj["error"] === "object" ? (obj["error"] as Record<string, unknown>) : {};
+    const message = typeof obj["message"] === "string" ? obj["message"] : "";
+    return [obj["code"], obj["status"], err["code"], err["status"]].some((c) => STARTING_CODES.has(c)) || STARTING_TEXT.test(message);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The wait a `Retry-After` header asks for: seconds, or an HTTP date.
+ *
+ * @returns Milliseconds, or null when there is no usable header.
+ */
+export function retryAfterMs(value: string | null | undefined, nowMs = Date.now()): number | null {
+  const s = (value ?? "").trim();
+  if (!s) return null;
+  if (/^\d+(\.\d+)?$/.test(s)) return Math.round(Number(s) * 1000);
+  const at = Date.parse(s);
+  return Number.isNaN(at) ? null : Math.max(0, at - nowMs);
+}
+
+/** @returns The wait before retry `n` (0 for the first), the schedule's last step repeating. */
+export function startingUpDelay(n: number): number {
+  return STARTING_UP_SCHEDULE_MS[Math.min(n, STARTING_UP_SCHEDULE_MS.length - 1)] as number;
+}
+
+/**
+ * @returns The `starting_up` failure (exit 1): the plain message, never the gateway's own text.
+ * `may_have_run` says whether a write could have gone through before the answer was lost.
+ */
+export function startingUpError(url: string, method: string, status: number, mayHaveRun: boolean): CliError {
+  return failed(STARTING_UP_GAVE_UP, "starting_up", { url, method, status: status || null, may_have_run: mayHaveRun });
 }
 
 /**
@@ -149,6 +239,53 @@ function fallbackMessage(status: number, body: string): string {
  * `request_failed` or `bad_response` (exit 1) otherwise.
  */
 export async function request<T>(url: string, opts: RequestOptions = {}): Promise<T | null> {
+  const policy = opts.startingUp;
+  if (!policy) return requestOnce<T>(url, opts);
+  const method = opts.method ?? "GET";
+  const now = policy.now ?? Date.now;
+  const sleep = policy.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
+  const started = now();
+  for (let retry = 0; ; retry++) {
+    try {
+      return await requestOnce<T>(url, opts);
+    } catch (err) {
+      const starting = startingUpOf(err);
+      if (!starting) throw err;
+      if (policy.mode === "report") throw startingUpError(url, method, starting.status, method !== "GET");
+      const asked = retryAfterMs(starting.retryAfter, now());
+      const delayMs = asked ?? startingUpDelay(retry);
+      if (now() - started + delayMs > STARTING_UP_MAX_MS) throw startingUpError(url, method, starting.status, false);
+      try {
+        policy.onRetry?.({ retry: retry + 1, delayMs, status: starting.status });
+      } catch {
+        // A note is never worth failing the call.
+      }
+      await sleep(delayMs);
+    }
+  }
+}
+
+/** @returns The status and `Retry-After` of a failure that means the service is still starting, or null. */
+function startingUpOf(err: unknown): { status: number; retryAfter: string | null } | null {
+  if (!(err instanceof CliError)) return null;
+  if (err.reason === "timeout" || err.reason === "network") return { status: 0, retryAfter: null };
+  if (err.reason !== "request_failed") return null;
+  const status = typeof err.details["status"] === "number" ? err.details["status"] : 0;
+  const body = typeof err.details[BODY] === "string" ? (err.details[BODY] as string) : "";
+  if (!isStartingUp(status, body)) return null;
+  const retryAfter = typeof err.details[RETRY_AFTER] === "string" ? (err.details[RETRY_AFTER] as string) : null;
+  return { status, retryAfter };
+}
+
+/**
+ * Where {@link requestOnce} keeps a failure's raw body and `Retry-After` for the policy above.
+ * Not enumerable, so neither reaches `--json`.
+ */
+const BODY = "__body";
+const RETRY_AFTER = "__retry_after";
+
+/** One call of {@link request}, without the starting-up policy. */
+async function requestOnce<T>(url: string, opts: RequestOptions): Promise<T | null> {
   const { method = "GET", body, token, timeoutMs = 30_000, allow404 = false } = opts;
 
   const headers: Record<string, string> = {
@@ -207,12 +344,15 @@ export async function request<T>(url: string, opts: RequestOptions = {}): Promis
     }
     const code = rpcCode(text);
     const info = errorInfoOf(text);
-    throw failed(message, "request_failed", {
+    const error = failed(message, "request_failed", {
       status: res.status,
       url,
       ...(code !== undefined ? { rpc_code: code } : {}),
       ...(info ? { error_info: info } : {}),
     });
+    Object.defineProperty(error.details, BODY, { value: text, enumerable: false });
+    Object.defineProperty(error.details, RETRY_AFTER, { value: res.headers.get("retry-after"), enumerable: false });
+    throw error;
   }
 
   const text = await res.text();

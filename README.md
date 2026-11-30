@@ -228,6 +228,9 @@ nxis agents transcripts settings [--retention-days <n>] [--dont-store | --store]
 nxis agents transcripts webhook set <url> [--keep-secret] | remove | status
 nxis agents dpa                  The data processing agreement: current version, link, who accepted it
 nxis agents dpa accept [--yes]   Accept the current version for your organization, after showing it and its link
+nxis agents handoff discord connect [--channel <name|id>] [--label <text>] [--hours <spec>] [--time-zone <zone>]
+                                 [--share-transcript | --no-share-transcript] [--no-open] [--no-wait] [--callback-url <url>]
+nxis agents handoff discord status | test | disconnect [--yes]
 nxis types                       Types the site's MCP server serves, with counts
 nxis query <type> [--text <q>] [--filter path=op:value …] [--limit n] [--exact] [--page-token <t>]
 nxis whoami                      Who is signed in
@@ -253,9 +256,9 @@ settings as flags, checked against its setup the same way.
 | `--org <id>` | Act on this organization instead of the saved one |
 | `--profile <name>` | A name for the environment `--api` points at, shown by `nxis status` |
 | `--site <id\|domain>` | Act on this site instead of the saved one |
-| `--no-open` | Print payment links instead of opening a browser |
+| `--no-open` | Print payment links and the Discord install link instead of opening a browser |
 | `--timeout <minutes>` | How long to wait for a payment (default 15), a crawl (30) or an autofill batch (60) |
-| `--yes` | Skip the confirmation for `autofill submit`, `publish`, `agents transcripts delete`, `connections rotate` or `connections delete`, once the user has seen the plan, the count or what would change |
+| `--yes` | Skip the confirmation for `autofill submit`, `publish`, `agents transcripts delete`, `agents handoff discord disconnect`, `connections rotate` or `connections delete`, once the user has seen the plan, the count or what would change |
 | `--agent <name>` | `mcp install`: the agent to configure: `claude-code` (local scope, never committed), `cursor`, or `mcp-json` (`./.mcp.json`, added to `.gitignore`: it is never committed) |
 | `--stdio` / `--remote` | `mcp install`: the local server (the default), or the remote endpoint with a key |
 | `--force` | `mcp install`: replace an existing MCP server entry |
@@ -283,6 +286,9 @@ settings as flags, checked against its setup the same way.
 | `--write-env <file>`, `--env-name <var>` | `connections create`, `connections rotate`: write the signing secret into that env file as `NXIS_ACTION_SECRET` (or `<var>`) instead of showing it; git must ignore the file, or it must be outside a repository |
 | `--action <type>` | `connections test`: the action the example arguments are for: `quote`, `booking`, `schedule`, `reserve`, `ask`, …, `default`, or an action type such as `QuoteAction`; left out, the connection's own route |
 | `--turn-on-checks` | `connections test`: when the receiver answers availability checks, turn check support on for every route on the connection that has it off |
+| `--channel <name\|id>`, `--label <text>`, `--hours <spec>`, `--time-zone <zone>`, `--share-transcript`, `--no-share-transcript` | `agents handoff discord connect`: the channel handoffs open in, what visitors read, the team's hours, and whether the visitor's recent turns are posted |
+| `--no-wait` | `agents handoff discord connect`: print the install link and stop (exit 2) instead of waiting |
+| `--callback-url <url>` | `agents handoff discord connect`: finish connecting from the address of the page Discord opened after you added the bot, when that page didn't |
 
 ## Sites
 
@@ -640,6 +646,109 @@ read back. The CLI never writes it to its settings, and `--verbose` and `--dry-r
 `--keep-secret` changes the URL only. With `--json`, the result carries the new secret as
 `secret`, once.
 
+### Handing a visitor to your team on Discord
+
+When a visitor asks the Support Agent for a person, it can open a thread in a channel of your own
+Discord server, where your team answers. Connecting adds NxisAI's bot to your server; it asks only
+to see and post in channels, create and manage threads, and read their history.
+
+```
+nxis agents handoff discord connect --channel support      Add the bot, then open handoffs in #support
+nxis agents handoff discord connect                         The same, picking the channel from a list on a terminal
+nxis agents handoff discord connect --no-wait               Print the link and stop; pick the channel later
+nxis agents handoff discord connect --callback-url '<url>'  Finish from the page Discord opened, when it didn't
+nxis agents handoff discord connect --label "Support crew" --hours "mon-fri 09:00-17:00" --time-zone America/New_York
+nxis agents handoff discord connect --share-transcript      Also post the visitor's recent turns in the thread
+nxis agents handoff discord status                          Connected or not, the server, channel, label, hours, last test
+nxis agents handoff discord test                            Post a test message in the channel
+nxis agents handoff discord disconnect                      Asks first; --yes skips the question
+```
+
+**`connect`** prints the link that adds the bot to your server, opens it in your browser (not with
+`--no-open` or `NXIS_NO_BROWSER=1`), and waits while you choose the server and approve. The link
+works for 10 minutes; the CLI checks every few seconds, and Ctrl-C stops waiting (`cancelled`,
+exit 2). When the link expires first, it stops with `discord_connect_timeout` (exit 2): run it
+again for a new link. Then the channel: `--channel` takes a name (`support` or `'#support'`,
+quoted, since a shell reads an unquoted `#` as a comment) or a channel id. Without it, on a
+terminal, the CLI lists the server's text channels and asks; anywhere else, and with `--json`, it
+stops with `channel_needed` (exit 2) and the `channels`, so you can run it again with `--channel`.
+A name the server doesn't have is `channel_not_found`; one two channels share is
+`ambiguous_channel` (pass the id).
+
+On a site whose server is already connected, `connect` skips the link, so `connect --channel`,
+`--label`, `--hours`, `--time-zone` and `--share-transcript` / `--no-share-transcript` change its
+settings. Each keeps the settings it isn't given; when nothing would change, nothing is sent
+(`"changed": false`). If the bot was removed from your server, `connect` without `--channel` gives
+you a new link to add it back.
+
+After you add the bot, Discord opens a page of the NxisAI dashboard, which finishes connecting
+your server, and the waiting CLI carries on. When that page couldn't (you closed it, or that
+browser isn't signed in to the dashboard), copy its whole address and run
+`connect --callback-url '<address>'`: the CLI finishes connecting from it. Nothing in the address
+is printed. An address without what Discord sends back is `invalid_callback_url` (exit 1); one
+where Discord says the bot wasn't added is `discord_install_declined` (exit 2).
+
+**The label** is what visitors read ("Our team" when unset), at most 100 characters. **Transcript
+sharing** is off unless you turn it on: the thread then holds only the visitor's handoff summary.
+
+**Hours** say when your team answers; outside them, the Support Agent tells the visitor when the
+team is back instead of opening a thread. `--hours` takes days and ranges, `;` between parts:
+`"mon-fri 09:00-17:00; sat 10:00-14:00"`. Days are `mon` to `sun` (or the full names), a span
+(`mon-fri`, which may wrap, as in `fri-mon`) or a comma list (`sat,sun`); ranges are `HH:MM-HH:MM`
+on a 24-hour clock, up to three a day, comma-separated (`mon 09:00-12:00,13:00-17:00`), with
+`24:00` for midnight. A day not named is closed. `--hours always` clears them: the team is always
+available. Hours need `--time-zone`, an IANA name such as `America/New_York`, the first time;
+`--time-zone` alone moves hours already set to another zone. Dates with other hours (holidays) are
+set in the dashboard, and `--hours` keeps them. A bad spec is `invalid_hours`, a bad zone
+`invalid_time_zone`.
+
+**`status`** reads as the dashboard does: Not connected, Pick a channel, Connected to #channel in
+your server, or Discord disconnected, with what went wrong (for example, the bot can no longer see
+the channel) and how to fix it. **`test`** posts one message in the channel; when it isn't sent, it
+exits 1 (`discord_test_failed`) with the `problem`. **`disconnect`** asks first on a terminal, and
+elsewhere stops with `confirmation_required` (exit 2) until `--yes`. Threads already in your
+server stay there; the bot leaves the server unless another of your sites uses it.
+
+The service's refusals: a step out of order, such as picking a channel before a server is
+connected, or Discord not available for this NxisAI environment, is `discord_not_ready` (exit 2);
+a value it refuses is `invalid_argument` (exit 1); an unknown site is `discord_handoff_not_found`
+(exit 1); not being allowed is `forbidden` (exit 3).
+
+**When NxisAI is slow to answer.** Reading the handoff and the channels, and getting a new install
+link, are tried again for up to about 45 seconds (after 2, 4, then 8 seconds, or when the service
+says), and a person sees "Starting up, this can take up to a minute…". If there's still no answer,
+the command stops with `starting_up` (exit 1): try again in a moment. A change (connecting from a
+callback, saving settings, a test message, a disconnect) is never sent twice: when its answer is
+lost, the CLI reads the handoff back and reports what it finds. The change is there: the command
+succeeds. It isn't, or the CLI can't tell: `not_confirmed` (exit 1), with the handoff as read; for
+a test message, look in the channel before sending another.
+
+With `--json`, `status` prints one object, and `connect`, `test` and `disconnect` print theirs:
+
+```json
+{
+  "ok": true, "org": "…", "site": "…",
+  "discord": {
+    "state": "connected",
+    "guild_id": "112233445566778899", "guild_name": "Acme",
+    "channel_id": "998877665544332211", "channel_name": "support",
+    "label": null,
+    "hours": { "time_zone": "America/New_York", "weekly": [{ "day": "mon", "ranges": [{ "open": "09:00", "close": "17:00" }] }], "exceptions": [] },
+    "share_transcript": false,
+    "connect_time": "2026-11-17T09:00:00Z", "last_test_time": null, "check_time": "2026-11-17T09:05:00Z",
+    "problem": null
+  }
+}
+```
+
+`state` is `not_connected`, `channel_needed`, `connected` or `disconnected`; `hours` is null when
+the team is always available. `connect` adds `installed` (whether it added the bot this time),
+`install_url` and `changed`; `test` prints `sent`. **`connect --json` prints one line before it
+waits**, so a script can show the link:
+`{"ok":true,"event":"install_url","org":"…","site":"…","install_url":"https://discord.com/…","expire_time":"…"}`,
+then the result. To get the link without waiting, use `--no-wait`: one object, exit 2,
+`discord_install_pending`, with `install_url` and `expire_time`.
+
 ## The MCP server: local or remote
 
 `nxis mcp install` registers the onboarding tools with your agent under the name
@@ -732,6 +841,15 @@ the agent's config.
   the data processing agreement as `nxis agents enable` does on a terminal, then confirms. A
   refusal carries its `reason`, the unmet prerequisites, what was `kept`, and `next`: the tool call
   that meets it.
+- **Discord handoff.** `nxis_discord_handoff_status` reads what `nxis agents handoff discord status`
+  prints, with the server's text `channels` once one is connected. `nxis_connect_discord_handoff`
+  (`channel`, `label`, `hours`, `time_zone`, `share_transcript`, `callback_url`) connects a server:
+  it shows you Discord's link to add NxisAI's bot through your agent (a link the client opens,
+  where it supports URL elicitation), waits while you add it, and then asks which channel, when
+  none is given. On a server already connected it changes the settings, after you confirm.
+  `nxis_test_discord_handoff` and `nxis_disconnect_discord_handoff` confirm first. A client that
+  can't ask gets `discord_install_pending` with the `install_url` to show you, or
+  `confirmation_unavailable`. A refusal carries `next`.
 - **Signing in.** The server never prompts on the terminal. A call made while signed out, from a
   client that can ask, shows you the sign-in link and code through your agent (a link the client
   opens, where it supports URL elicitation), waits while you sign in on that page, and then runs
@@ -811,13 +929,14 @@ The exit code tells an agent what to do next:
 | Exit | Meaning | What an agent should do |
 |------|---------|-------------------------|
 | `0` | Done | Continue |
-| `2` | Needs the user (sign-in, payment or a choice pending) | Relay the message; **do not retry** |
+| `2` | Needs the user (sign-in, payment, a Discord install or a choice pending) | Relay the message; **do not retry** |
 | `3` | Not authorized | Run `nxis login` |
 | `1` | Failed | Report the error |
 
 ## JSON output
 
-Every command accepts `--json` and then prints exactly one object on stdout. Failures include
+Every command accepts `--json` and then prints exactly one object on stdout (`agents handoff
+discord connect` first prints one line with the install link, before it waits). Failures include
 `"ok": false` and a stable `reason` field to branch on, plus any details needed to continue (for
 example `org_id` and `payment_url` when a payment is still pending). Progress messages go to
 stderr, so `nxis plans --json | jq` works while a person still sees what is happening.
