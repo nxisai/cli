@@ -13,7 +13,7 @@
  */
 
 /** Header names whose values are never printed. */
-const SECRET_HEADERS = new Set(["authorization", "cookie", "set-cookie", "nxis-api-key", "x-api-key"]);
+const SECRET_HEADERS = new Set(["authorization", "cookie", "set-cookie", "nxis-api-key", "x-api-key", "nxis-studio-session"]);
 
 /**
  * Body and form fields whose values are never printed.

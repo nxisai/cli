@@ -47,9 +47,35 @@ export type BindTarget = (typeof BIND_TARGETS)[number];
 /** Targets that take Booking's free-times address (`--availability-url`). */
 const BOOKING_TARGETS: ReadonlySet<string> = new Set(["booking", "reserve", "schedule"]);
 
+/** What `--json` shows of a Calendly connection's event type. Never a token or grant: the service keeps those. */
+export function calendlyJson(c: Connection): Record<string, unknown> | null {
+  if (!c.calendly) return null;
+  return {
+    event_type: c.calendly.eventType,
+    event_type_name: c.calendly.label,
+    duration_minutes: c.calendly.durationMinutes,
+    scheduling_url: c.calendly.schedulingUrl,
+    account: c.calendly.accountName,
+    problem: c.calendly.problem || null,
+    problem_at: c.calendly.problemAt,
+  };
+}
+
 /** What `--json` shows of a connection. Never the secret: only its first characters. */
 export function connectionJson(c: Connection): Record<string, unknown> {
+  if (c.kind === "calendly") {
+    return {
+      id: c.id,
+      name: c.name,
+      kind: "calendly",
+      calendly: calendlyJson(c),
+      created_at: c.createdAt,
+      is_default: c.isDefault,
+      used_by: { agents: c.usedBy.agents, action_types: c.usedBy.actionTypes },
+    };
+  }
   return {
+    kind: "website",
     id: c.id,
     name: c.name,
     url: c.url,
@@ -545,6 +571,25 @@ export async function testOp(
   const actionType = testActionType(action);
   const c = resolveConnection(await listConnections(t), ref, t.siteId);
   const r = await testConnection(t, c.id, actionType, opts.turnOnChecks ? { turnOnChecks: true } : {});
+  if (c.kind === "calendly") {
+    const label = c.calendly?.label ?? "";
+    return {
+      ok: r.verdict === "ok",
+      site: t.siteId,
+      connection: { id: c.id, name: c.name, kind: "calendly" },
+      verdict: r.verdict,
+      open_slots: r.openSlots ?? 0,
+      checked_date: r.checkedDate || null,
+      problem: r.problem || null,
+      tested_at: r.testedAt,
+      ...(r.detail ? { detail: r.detail } : {}),
+      next: r.problem
+        ? problemWords(r.problem, label)
+        : r.verdict === "ok"
+          ? `Calendly answered: ${r.openSlots ?? 0} open time${r.openSlots === 1 ? "" : "s"} on ${r.checkedDate || "the day checked"}.`
+          : r.detail || "Calendly couldn't be reached. Try again.",
+    };
+  }
   const checks = checksNextStep(r, c.name, opts.turnOnChecks === true);
   return {
     ok: r.verdict === "ok",
@@ -655,12 +700,36 @@ export async function turnOnChecksOp(t: SiteRef, connectionId: string, routes: s
   return done;
 }
 
+/** @returns A Calendly route's problem, in the owner's words. */
+export function problemWords(problem: string, eventType: string): string {
+  switch (problem) {
+    case "NEEDS_RECONNECT":
+      return "Calendly access was lost. Reconnect to keep taking bookings.";
+    case "BOOKING_LIMIT":
+      return "Calendly's booking limit for your plan was reached. Visitors are sent to your booking page until it resets.";
+    case "EVENT_TYPE_UNAVAILABLE":
+      return `${eventType || "This event type"} can't be booked here anymore. Choose another event type.`;
+    default:
+      return "";
+  }
+}
+
 // ── commands ────────────────────────────────────────────────────────────────
 
 /** @returns One connection in a line or two, for a person. */
 function describe(c: Record<string, unknown>): string {
   const used = c["used_by"] as { agents: string[]; action_types: string[] };
   const tags = [c["is_default"] ? "default" : "", ...used.agents].filter(Boolean);
+  if (c["kind"] === "calendly") {
+    const cal = (c["calendly"] ?? {}) as Record<string, unknown>;
+    const minutes = typeof cal["duration_minutes"] === "number" ? `, ${cal["duration_minutes"]} min` : "";
+    const problem = cal["problem"] ? `  ${problemWords(String(cal["problem"]), String(cal["event_type_name"] ?? ""))}` : "";
+    return (
+      `${bold(plainText(String(c["name"])))}${tags.length ? ` (${tags.join(", ")})` : ""}  Calendly: ` +
+      `${plainText(String(cal["event_type_name"] ?? ""))}${minutes}\n` +
+      `  ${dim(`id ${String(c["id"])}  account ${plainText(String(cal["account"] ?? ""))}`)}${problem}`
+    );
+  }
   return (
     `${bold(plainText(String(c["name"])))}${tags.length ? ` (${tags.join(", ")})` : ""}  ${plainText(String(c["url"]))}\n` +
     `  ${dim(`id ${String(c["id"])}  secret ${plainText(String(c["secret_preview"]))}…`)}`
@@ -786,6 +855,14 @@ export async function cmdConnectionsDelete(ctx: Ctx, ref: string | undefined, ar
 
 /** @returns A test's outcome in lines, for a person. */
 function testLines(payload: Record<string, unknown>): string {
+  const conn = payload["connection"] as { name: string; kind?: string };
+  if (conn.kind === "calendly") {
+    return [
+      `${bold(String(payload["verdict"]))}  Calendly  ${dim(`connection "${plainText(conn.name)}"`)}`,
+      "",
+      String(payload["next"]),
+    ].join("\n");
+  }
   const status = Number(payload["http_status"]);
   const c = payload["connection"] as { name: string };
   const by = typeof payload["answered_by"] === "string" ? payload["answered_by"] : "";
@@ -871,6 +948,10 @@ export function bindLines(payload: Record<string, unknown>): string {
   const action = String(payload["action"]);
   const c = payload["connection"] as Record<string, unknown>;
   const who = action === "default" ? "Every action" : action === "booking" ? "The Booking agent" : bold(action);
+  if (c["kind"] === "calendly") {
+    const cal = (c["calendly"] ?? {}) as Record<string, unknown>;
+    return [`Bookings go to Calendly: ${plainText(String(cal["event_type_name"] ?? ""))}.`, "Availability checks are on."].join("\n");
+  }
   const lines = [
     `${who} now sends to ${payload["connection_created"] ? "the new " : ""}connection "${plainText(String(c["name"]))}" ` +
       `(${plainText(String(c["url"]))}).`,
@@ -944,6 +1025,7 @@ function writeEnvArg(flags: Flags): { writeEnv?: WriteEnv } {
 const CONNECTIONS_USAGE =
   "Try `nxis connections list`, `nxis connections create --name <name> --url <url> [--default] [--write-env <file>]`, " +
   "`nxis connections rotate <name|id> [--write-env <file>]`, `nxis connections test <name|id> [--action <type>] [--turn-on-checks]` " +
+  "`nxis connections create --calendly [--name <name>] [--event-type <name|uri>]`, `nxis connections route <booking|action|default> <name|id>` " +
   "or `nxis connections delete <name|id>`.";
 
 /** Routes `nxis connections <sub>`. */
@@ -954,6 +1036,18 @@ export async function runConnections(ctx: Ctx, positional: string[], flags: Flag
     case undefined:
       return cmdConnectionsList(ctx);
     case "create":
+      if (bool(flags, "calendly")) {
+        if (str(flags, "url") !== undefined || bool(flags, "default")) {
+          throw failed("A Calendly connection has no address and can't be the site's default: leave out --url and --default.", "invalid_input", {
+            field: str(flags, "url") !== undefined ? "url" : "default",
+          });
+        }
+        const { cmdConnectionsCreateCalendly } = await import("./calendly.js");
+        return cmdConnectionsCreateCalendly(ctx, {
+          ...(str(flags, "name") !== undefined ? { name: str(flags, "name") as string } : {}),
+          ...(str(flags, "event-type") !== undefined ? { eventType: str(flags, "event-type") as string } : {}),
+        });
+      }
       return cmdConnectionsCreate(ctx, {
         ...(str(flags, "name") !== undefined ? { name: str(flags, "name") as string } : {}),
         ...(str(flags, "url") !== undefined ? { url: str(flags, "url") as string } : {}),
@@ -964,6 +1058,20 @@ export async function runConnections(ctx: Ctx, positional: string[], flags: Flag
       return cmdConnectionsRotate(ctx, ref, { yes: bool(flags, "yes"), ...writeEnvArg(flags) });
     case "delete":
       return cmdConnectionsDelete(ctx, ref, { yes: bool(flags, "yes") });
+    case "route": {
+      // `nxis connections route <booking|action|default> <connection>`
+      const action = (ref ?? "").trim().toLowerCase();
+      if (!isBindTarget(action)) {
+        throw failed("Which route? `nxis connections route <booking|action|default> <connection>`.", "invalid_input", { field: "action" });
+      }
+      const supportsCheck = supportsCheckFlag(flags);
+      return cmdBindConnection(ctx, {
+        action,
+        connection: positional[2] ?? "",
+        ...(supportsCheck !== undefined ? { supportsCheck } : {}),
+        ...(str(flags, "availability-url") !== undefined ? { availabilityUrl: str(flags, "availability-url") as string } : {}),
+      });
+    }
     case "test":
       return cmdConnectionsTest(ctx, ref, str(flags, "action"), { turnOnChecks: bool(flags, "turn-on-checks") });
     default:

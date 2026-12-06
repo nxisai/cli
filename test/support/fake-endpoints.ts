@@ -39,6 +39,8 @@ export interface AuthSeen {
   /** Path and query. */
   url: string;
   body: unknown;
+  /** The request's headers, lowercased; recorded for the edge only. */
+  headers?: Record<string, string>;
 }
 
 /** How the fake authorization service answers one request: a status and a JSON body. */
@@ -70,7 +72,16 @@ export const fake = {
   accountsCalls: [] as AuthSeen[],
   /** Answers them; without one, they get 404. */
   accounts: null as AuthResponder | null,
+  /** Requests to the fake edge, under `/edge/…` (a test session's `edgeUrl` is `<base>/edge`). */
+  edgeCalls: [] as AuthSeen[],
+  /** Answers them; without one, they get 404. */
+  edge: null as AuthResponder | null,
 };
+
+/** @returns The fake's base URL, as a test session's edge sits under it (`<base>/edge`). */
+export function fakeBase(): string {
+  return base;
+}
 
 let base = "";
 
@@ -124,6 +135,15 @@ async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> 
     const seen: AuthSeen = { method: req.method ?? "", url, body: await readBody(req) };
     fake.authCalls.push(seen);
     const answer = fake.auth?.(seen) ?? { status: 404 };
+    res.writeHead(answer.status, { "content-type": "application/json" });
+    res.end(answer.body === undefined ? "" : JSON.stringify(answer.body));
+    return;
+  }
+  if (url.startsWith("/edge/")) {
+    const headers = Object.fromEntries(Object.entries(req.headers).map(([k, v]) => [k, String(v)]));
+    const seen: AuthSeen = { method: req.method ?? "", url: url.slice("/edge".length), body: await readBody(req), headers };
+    fake.edgeCalls.push(seen);
+    const answer = fake.edge?.(seen) ?? { status: 404 };
     res.writeHead(answer.status, { "content-type": "application/json" });
     res.end(answer.body === undefined ? "" : JSON.stringify(answer.body));
     return;
@@ -221,6 +241,8 @@ export function resetFake(): void {
   fake.billing = null;
   fake.accountsCalls = [];
   fake.accounts = null;
+  fake.edgeCalls = [];
+  fake.edge = null;
   saveProvisioningKey({
     apiKey: KEY,
     keyId: "key-1",

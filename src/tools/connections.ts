@@ -73,28 +73,61 @@ export const listConnectionsTool = defineLocalTool<Result>()({
 export const createConnectionTool = defineLocalTool<Result>()({
   name: "nxis_create_connection",
   description:
-    "Create a connection: a name and an https address on the site's own servers that agents and actions can " +
-    "send requests to, signed with a new secret. The result has the secret as signing_secret, once: it cannot be " +
-    "read again. Give it to the user, or store it where they tell you (the receiving application's configuration); " +
-    "better, pass write_env so it is written to the app's env file and never returned. " +
-    "Use an address the user named; never invent one. make_default makes it the site's default connection.",
+    "Create a connection. kind website (the default): a name and an https address on the site's own servers that " +
+    "agents and actions can send requests to, signed with a new secret. The result has the secret as " +
+    "signing_secret, once: it cannot be read again. Give it to the user, or store it where they tell you (the " +
+    "receiving application's configuration); better, pass write_env so it is written to the app's env file and " +
+    "never returned. Use an address the user named; never invent one. make_default makes it the site's default " +
+    "connection. kind calendly: the user's Calendly event type, with no address or secret. The user approves " +
+    "access on Calendly's page (shown to them by this server), then chooses the event type unless event_type is " +
+    "given; grant_id (from nxis_connect_gateway) skips the approval. Route the Booking agent to it with " +
+    "nxis_bind_connection.",
   input: z.strictObject({
     site,
-    name: z.string().min(1).max(60).describe("1 to 60 characters, unique on the site ignoring case."),
-    url: z.string().describe("https address that receives the requests. No user name or password in it."),
-    make_default: z.boolean().describe("Make it the site's default connection. Defaults to false.").optional(),
+    kind: z.enum(["website", "calendly"]).describe("website (the default) or calendly.").optional(),
+    name: z
+      .string()
+      .min(1)
+      .max(60)
+      .describe("1 to 60 characters, unique on the site ignoring case. Required for website; calendly defaults to \"Calendly: <event type>\".")
+      .optional(),
+    url: z.string().describe("website: https address that receives the requests. No user name or password in it.").optional(),
+    make_default: z.boolean().describe("website: make it the site's default connection. Defaults to false.").optional(),
     write_env: writeEnv,
     env_name: envName,
+    grant_id: z.string().min(1).describe("calendly: a grant_id from nxis_connect_gateway, to skip the approval.").optional(),
+    event_type: z.string().min(1).describe("calendly: the event type, by name or id. One the user chose.").optional(),
+    state: z
+      .string()
+      .min(1)
+      .describe("calendly: the state from a calendly_consent_pending answer, once the user has approved, to finish that consent.")
+      .optional(),
   }),
   takesSite: true,
   readOnly: false,
   // Adds a connection; with make_default, replaces where the default route sends.
-  hints: { destructive: true, idempotent: false, openWorld: false },
+  hints: { destructive: true, idempotent: false, openWorld: true },
   async call(ctx, args) {
+    if (args.kind === "calendly") {
+      for (const field of ["url", "make_default", "write_env", "env_name"] as const) {
+        if (args[field] !== undefined) throw failed(`${field} doesn't go with kind calendly: a Calendly connection has no address or secret.`, "invalid_input", { field });
+      }
+      const { createCalendlyOp } = await import("../commands/calendly.js");
+      return createCalendlyOp(ctx, {
+        site: args.site,
+        name: args.name,
+        eventType: args.event_type,
+        grantId: args.grant_id,
+        state: args.state,
+      });
+    }
+    for (const field of ["grant_id", "event_type", "state"] as const) {
+      if (args[field] !== undefined) throw failed(`${field} goes with kind calendly.`, "invalid_input", { field });
+    }
     const { createOp, siteRefOf } = await ops();
     return createOp(await siteRefOf(ctx, args.site), {
-      name: args.name,
-      url: args.url,
+      ...(args.name !== undefined ? { name: args.name } : {}),
+      ...(args.url !== undefined ? { url: args.url } : {}),
       makeDefault: args.make_default === true,
       ...writeEnvOf(args),
     });

@@ -211,6 +211,7 @@ describe("connections list", () => {
     const list = out.json["connections"] as Record<string, unknown>[];
     expect(list.map((c) => c["name"])).toEqual(["Quotes API", "Spare"]);
     expect(list[0]).toEqual({
+      kind: "website",
       id: QUOTE_ID,
       name: "Quotes API",
       url: "https://api.example.com/quotes",

@@ -114,13 +114,25 @@ export const COMMAND_FLAGS: Readonly<Record<string, CommandSpec>> = {
   "autofill status": { flags: ["batch", "wait", "recent"] },
   publish: { flags: ["type"] },
 
-  "actions bind": { flags: ["connection", "webhook", "gateway", "self-page", "supports-check", "availability-url"] },
+  "shopify collections": { flags: [] },
+  "shopify import plan": { flags: ["collections"] },
+  "shopify import start": { flags: ["collections", "wait"] },
+  "shopify import status": { flags: ["wait"] },
+  "shopify import list": { flags: [] },
+  "shopify import cancel": { flags: [] },
+  "shopify import report": { flags: ["csv", "out"] },
+
+  "actions bind": { flags: ["connection", "webhook", "gateway", "self-page", "supports-check", "availability-url", "event-type", "name"] },
+  "actions route status": { flags: [] },
+  "actions route test": { flags: [] },
+  "actions route disconnect": { flags: [] },
   "actions on": { flags: [] },
   "actions off": { flags: [] },
 
   connections: { flags: [], alias: "connections list" },
   "connections list": { flags: [] },
-  "connections create": { flags: ["name", "url", "default", ...WRITE_ENV] },
+  "connections create": { flags: ["name", "url", "default", "calendly", "event-type", ...WRITE_ENV] },
+  "connections route": { flags: ["supports-check", "availability-url"] },
   "connections rotate": { flags: [...WRITE_ENV] },
   "connections delete": { flags: [] },
   "connections test": { flags: ["action", "turn-on-checks"] },
@@ -155,6 +167,20 @@ export const COMMAND_FLAGS: Readonly<Record<string, CommandSpec>> = {
   "agents handoff discord status": { flags: [] },
   "agents handoff discord test": { flags: [] },
   "agents handoff discord disconnect": { flags: [] },
+
+  "studio start": { flags: ["agent", "active", "page", "now", "time-zone", "device", "draft"] },
+  "studio ask": { flags: ["session"] },
+  "studio events": { flags: ["after", "follow", "session"] },
+  "studio chats": { flags: ["session"] },
+  "studio sets": { flags: [] },
+  "studio set show": { flags: [] },
+  "studio set create": { flags: ["name"] },
+  "studio set update": { flags: ["name"] },
+  "studio set delete": { flags: [] },
+  "studio run": { flags: ["no-wait", "draft"] },
+  "studio runs": { flags: [] },
+  "studio compare": { flags: ["draft", "agent", "active", "page", "now", "time-zone", "device"] },
+  "studio save-draft": { flags: ["digest", "base-version"] },
 };
 
 /**

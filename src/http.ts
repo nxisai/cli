@@ -76,6 +76,11 @@ export interface RequestOptions {
   method?: "GET" | "POST" | "PATCH" | "DELETE";
   body?: unknown;
   token?: string;
+  /**
+   * More request headers, such as a test session's `Nxis-Studio-Session`. Any credential among
+   * them is redacted from the trace by name (see `trace.ts`).
+   */
+  headers?: Record<string, string>;
   timeoutMs?: number;
   /** Treated as success and returned as null rather than throwing. */
   allow404?: boolean;
@@ -223,6 +228,25 @@ function rawMessage(status: number, body: string): string {
   return fallbackMessage(status, body);
 }
 
+/**
+ * An error body, or, when a gateway sent none, the gRPC status from its headers in the body's own shape
+ * (`{"code":9,"message":"…"}`), so the service's message still reaches the person.
+ */
+export function withGrpcStatus(body: string, headers: Headers): string {
+  if (body.trim()) return body;
+  const status = headers.get("grpc-status");
+  const message = headers.get("grpc-message");
+  if (!status || !message) return body;
+  let text = message;
+  try {
+    text = decodeURIComponent(message);
+  } catch {
+    // Not percent-encoded: use it as sent.
+  }
+  const code = Number(status);
+  return JSON.stringify(Number.isInteger(code) ? { code, message: text } : { message: text });
+}
+
 /** @returns The trimmed body when it is short and non-empty, otherwise `HTTP <status>`. */
 function fallbackMessage(status: number, body: string): string {
   const trimmed = body.trim();
@@ -289,6 +313,7 @@ async function requestOnce<T>(url: string, opts: RequestOptions): Promise<T | nu
   const { method = "GET", body, token, timeoutMs = 30_000, allow404 = false } = opts;
 
   const headers: Record<string, string> = {
+    ...opts.headers,
     ...(token ? { authorization: `bearer ${token}` } : {}),
     ...(body !== undefined ? { "content-type": "application/json" } : {}),
   };
@@ -334,7 +359,7 @@ async function requestOnce<T>(url: string, opts: RequestOptions): Promise<T | nu
   if (res.status === 404 && allow404) return null;
 
   if (!res.ok) {
-    const text = await res.text().catch(() => "");
+    const text = withGrpcStatus(await res.text().catch(() => ""), res.headers);
     const message = extractMessage(res.status, text);
     if (res.status === 401) {
       throw notAuthorized(`${message} — run \`nxis login\``, "signed_out", { status: 401 });

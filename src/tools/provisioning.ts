@@ -535,9 +535,20 @@ export const bindMcpAction = defineTool<BindMcpActionResult>()({
       .enum(["browser", "webhook", "gateway"])
       .describe(
         "Where submissions go. 'browser' runs the action on the page that declares it and needs nothing else. " +
-          "'webhook' posts to a URL the user gives you. 'gateway' is configured in the dashboard. Defaults to " +
-          "'browser' when enabled is not sent; with enabled alone, the routes are left as they are.",
+          "'webhook' posts to a URL the user gives you. 'gateway' with provider 'calendly' books into the user's " +
+          "Calendly event type (connect first with nxis_connect_gateway); any other gateway is configured in the " +
+          "dashboard. Defaults to 'browser' when enabled is not sent; with enabled alone, the routes are left as they are.",
       )
+      .optional(),
+    provider: z
+      .enum(["calendly"])
+      .describe("With route 'gateway': the booking service. Sets the Booking agent's route; action may be reserve or schedule.")
+      .optional(),
+    grant_id: z.string().min(1).describe("With provider: the grant_id nxis_connect_gateway returned.").optional(),
+    event_type: z
+      .string()
+      .min(1)
+      .describe("With provider: the event type visitors book, by its name or id from nxis_list_preset_choices. One the user chose.")
       .optional(),
     webhook_url: z
       .string()

@@ -53,6 +53,27 @@ export interface Connection {
    * set, or the service doesn't say.
    */
   answersChecks: boolean | null;
+  /** `website` (an address with a signing secret) or `calendly` (a Calendly event type). */
+  kind: "website" | "calendly";
+  /** Calendly connections: the event type and account; null for a website connection. */
+  calendly: CalendlyLink | null;
+}
+
+/** What a Calendly connection books into. It never holds the account's tokens or grant. */
+export interface CalendlyLink {
+  /** The event type's URI. */
+  eventType: string;
+  /** The event type's name. */
+  label: string;
+  durationMinutes: number | null;
+  /** The event type's own booking page: where visitors are sent when the agent can't book. */
+  schedulingUrl: string;
+  /** The connected Calendly account. */
+  accountName: string;
+  locationKind: string;
+  /** NEEDS_RECONNECT, EVENT_TYPE_UNAVAILABLE, BOOKING_LIMIT, or "" for none. */
+  problem: string;
+  problemAt: string | null;
 }
 
 /** One route that names a connection, with its own options. */
@@ -149,6 +170,34 @@ export function parseConnection(raw: unknown): Connection {
     isDefault: body["isDefault"] === true,
     usedBy: { agents: strings(used?.["agents"]), actionTypes: strings(used?.["actionTypes"]) },
     answersChecks: boolValue(body["answersChecks"]),
+    ...kindOf(body),
+  };
+}
+
+/** @returns A connection's kind, and its Calendly event type when it is one. */
+function kindOf(body: Record<string, unknown>): Pick<Connection, "kind" | "calendly"> {
+  const kind = body["kind"];
+  const isCalendly = kind === "CONNECTION_KIND_CALENDLY" || kind === 2;
+  if (!isCalendly) return { kind: "website", calendly: null };
+  const block = object(body["calendly"]) ?? {};
+  const choice = object(block["presetChoice"]) ?? {};
+  const value = (v: unknown): unknown => object(v)?.["value"] ?? v;
+  const duration = Number(value(choice["durationMinutes"]));
+  const problem = value(block["problem"]);
+  const problemNames: Record<number, string> = { 1: "NEEDS_RECONNECT", 2: "EVENT_TYPE_UNAVAILABLE", 3: "BOOKING_LIMIT" };
+  const problemName = typeof problem === "number" ? (problemNames[problem] ?? "") : text(problem);
+  return {
+    kind: "calendly",
+    calendly: {
+      eventType: text(value(choice["id"])),
+      label: text(value(choice["label"])),
+      durationMinutes: Number.isFinite(duration) && duration > 0 ? duration : null,
+      schedulingUrl: text(value(choice["schedulingUrl"])),
+      accountName: text(value(choice["accountName"])),
+      locationKind: text(value(choice["locationKind"])),
+      problem: problemName === "GATEWAY_PROBLEM_UNSPECIFIED" ? "" : problemName,
+      problemAt: text(block["problemAt"]) || null,
+    },
   };
 }
 
@@ -368,6 +417,33 @@ export async function createConnection(
 }
 
 /**
+ * Creates a Calendly connection: an event type of the account a consent connected, by its URI or
+ * its name. A site that already has one for that event type gets it back, reconnected. There is no
+ * signing secret.
+ *
+ * @throws CliError `event_type_not_found` or `event_type_unbookable` (exit 2), with the service's
+ * list of event types in its message; `calendly_unavailable` (exit 2) when Calendly is off for the
+ * organization; `site_not_verified` (exit 2); and whatever {@link request} throws.
+ */
+export async function createCalendlyConnection(
+  t: SiteRef,
+  input: { name?: string; grantId: string; eventType: string },
+): Promise<Connection> {
+  const { mappedGateway } = await import("./gateway.js");
+  const body = {
+    parent: siteParent(t.orgId, t.siteId),
+    kind: "CONNECTION_KIND_CALENDLY",
+    oauth_grant_id: input.grantId,
+    event_type: input.eventType,
+    ...(input.name ? { name: input.name } : {}),
+  };
+  const raw = await request<unknown>(collectionUrl(t.config, t.orgId, t.siteId), { method: "POST", token: t.token, body })
+    .catch(mappedGateway(t.siteId, { event_type: input.eventType }))
+    .catch(mapped(t.siteId, {}));
+  return parseConnection(object(raw)?.["connection"]);
+}
+
+/**
  * Issues a connection a new signing secret. The old one stops working.
  *
  * @throws CliError `connection_not_found` (exit 2), and whatever {@link request} throws.
@@ -475,6 +551,12 @@ export interface ConnectionTest {
   checkSupportOff: string[];
   /** The routes the call turned check support on for. */
   checkSupportTurnedOn: string[];
+  /** Calendly connections: what the test found wrong (NEEDS_RECONNECT …), or "" for nothing. */
+  problem?: string;
+  /** Calendly connections: open start times tomorrow. */
+  openSlots?: number;
+  /** Calendly connections: the day checked, YYYY-MM-DD. */
+  checkedDate?: string;
 }
 
 /** @returns A number from a JSON number or a numeric string (int64 is sent as a string), else 0. */
@@ -520,6 +602,11 @@ export function parseConnectionTest(raw: unknown): ConnectionTest {
     returnedHold: r["returnedHold"] === true,
     checkSupportOff: strings(r["checkSupportOff"]),
     checkSupportTurnedOn: strings(r["checkSupportTurnedOn"]),
+    problem: ((p) => (p === "GATEWAY_PROBLEM_UNSPECIFIED" ? "" : p))(
+      typeof r["problem"] === "number" ? ({ 1: "NEEDS_RECONNECT", 2: "EVENT_TYPE_UNAVAILABLE", 3: "BOOKING_LIMIT" } as Record<number, string>)[r["problem"]] ?? "" : text(r["problem"]),
+    ),
+    openSlots: num(r["openSlots"]),
+    checkedDate: text(r["checkedDate"]),
   };
 }
 

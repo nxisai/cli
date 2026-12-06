@@ -28,6 +28,7 @@ import { runHostedAgents } from "./commands/hosted-agents.js";
 import { runSites } from "./commands/sites.js";
 import { crawl } from "./commands/crawl.js";
 import { autofill } from "./commands/autofill.js";
+import { shopify } from "./commands/shopify.js";
 import { publish } from "./commands/publish.js";
 import { cmdUpdate } from "./commands/update.js";
 import { bool, list, num, parseArgs, str, type Parsed } from "./args.js";
@@ -177,6 +178,13 @@ export async function main(argv: string[], retried = false): Promise<number> {
         await runHostedAgents(ctx, positional.slice(1), flags);
         break;
 
+      case "studio": {
+        // Loaded here, so other commands don't load Studio.
+        const { runStudio } = await import("./commands/studio.js");
+        await runStudio(ctx, positional.slice(1), flags);
+        break;
+      }
+
       case "mcp": {
         if (sub === "serve") {
           // Loaded here, so other commands don't load the MCP server.
@@ -212,13 +220,22 @@ export async function main(argv: string[], retried = false): Promise<number> {
         await publish(ctx, positional.slice(1), flags);
         break;
 
+      case "shopify":
+        await shopify(ctx, positional.slice(1), flags);
+        break;
+
       case "actions": {
         if (sub === "on" || sub === "off") {
           await cmdActionsSwitch(ctx, sub === "on");
           break;
         }
+        if (sub === "route") {
+          const { cmdActionsRoute } = await import("./commands/calendly.js");
+          await cmdActionsRoute(ctx, third, positional[3]);
+          break;
+        }
         if (sub !== "bind") {
-          throw new CliError("Try `nxis actions bind <action|booking|default> …`, or `nxis actions on|off`.", {
+          throw new CliError("Try `nxis actions bind <action|booking|default> …`, `nxis actions route status|test|disconnect`, or `nxis actions on|off`.", {
             reason: "unknown_command",
           });
         }
@@ -228,7 +245,13 @@ export async function main(argv: string[], retried = false): Promise<number> {
             ...(third ? { action: third } : {}),
             ...(str(flags, "connection") !== undefined ? { connection: str(flags, "connection") as string } : {}),
             ...(str(flags, "webhook") !== undefined ? { webhook: str(flags, "webhook") as string } : {}),
-            gateway: bool(flags, "gateway"),
+            gateway: bool(flags, "gateway") || str(flags, "gateway") !== undefined,
+            // `--gateway calendly`: the flag takes no value, so the preset is the next word.
+            ...((str(flags, "gateway") ?? (bool(flags, "gateway") ? positional[3] : undefined))
+              ? { preset: (str(flags, "gateway") ?? positional[3]) as string }
+              : {}),
+            ...(str(flags, "event-type") !== undefined ? { eventType: str(flags, "event-type") as string } : {}),
+            ...(str(flags, "name") !== undefined ? { name: str(flags, "name") as string } : {}),
             selfPage: bool(flags, "self-page"),
             ...(supportsCheck !== undefined ? { supportsCheck } : {}),
             ...(str(flags, "availability-url") !== undefined ? { availabilityUrl: str(flags, "availability-url") as string } : {}),

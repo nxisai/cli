@@ -7,6 +7,7 @@ import type { Ctx } from "../context.js";
 import { requireSession } from "../context.js";
 import { clearCredentials, clearProvisioningKeys } from "../credentials.js";
 import { bold } from "../output.js";
+import { clearStudioSessions } from "../studio-sessions.js";
 
 /**
  * Runs `nxis whoami`.
@@ -44,5 +45,6 @@ export async function cmdWhoami(ctx: Ctx): Promise<void> {
 export async function cmdLogout(ctx: Ctx): Promise<void> {
   clearCredentials();
   clearProvisioningKeys();
+  clearStudioSessions();
   ctx.io.emit({ ok: true, signed_out: true }, () => "Signed out.");
 }

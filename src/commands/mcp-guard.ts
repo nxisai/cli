@@ -98,7 +98,8 @@ export function riskOf(tool: Pick<ToolDef, "name">, args: Record<string, unknown
       // Removing the site from the app only reduces who can reach it, like turning public MCP off.
       return args["preview"] === true || args["listed"] === false ? null : "app_listing";
     case "nxis_create_connection":
-      return "connection_create";
+      // Connecting Calendly isn't asked about: the user approves access on Calendly's page, and picks the event type.
+      return args["kind"] === "calendly" ? null : "connection_create";
     case "nxis_rotate_connection_secret":
       return "connection_rotate";
     case "nxis_delete_connection":
@@ -323,6 +324,16 @@ export async function describeRisk(
         };
       }
       const action = clean(String(args["action"] ?? "default"));
+      if (c.kind === "calendly") {
+        const eventType = clean(c.calendly?.label ?? "");
+        return {
+          kind,
+          message:
+            `Have the Booking agent on ${host} book into your Calendly event type "${eventType}" (${clean(c.calendly?.accountName ?? "")})? ` +
+            "Visitors' names, emails and times go to Calendly when they confirm a booking.",
+          details: { ...base, connection: name, connection_id: c.id, action, event_type: eventType },
+        };
+      }
       const what =
         action === "default"
           ? "every action's requests"

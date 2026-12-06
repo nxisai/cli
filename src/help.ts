@@ -55,6 +55,24 @@ Site data
   publish [--dry-run] [--type <schema-type>] [--yes]
                              Make generated data live — asks first (--dry-run counts it)
 
+Shopify (a store connected to the site; imports run in the background)
+  shopify collections [--site <id>]
+                             The store's collections, with ids, handles and product counts
+  shopify import plan [--collections <id,id>]
+                             Count the products an import would bring in, and how long it
+                             takes; changes nothing
+  shopify import start [--collections <id,id>] [--wait] [--yes]
+                             Start one import — asks first, starts once, answers at once.
+                             With one already running, shows that one instead
+  shopify import status [<import-id>] [--wait]
+                             Follow an import (default: the last one started here); --wait
+                             polls every 3 seconds, and closing the terminal stops nothing
+  shopify import list        The site's imports from the last 7 days, newest first
+  shopify import cancel <import-id> [--yes]
+                             Stop an open import; products already imported are kept. Asks first
+  shopify import report <import-id> [--csv] [--out <file>]
+                             The products that failed, and why; --csv for the full report
+
 Your site's MCP server, actions and discovery
   mcp public on|off          Make the site's MCP server public, or not; prints its endpoint
   mcp settings [--set key=value …]
@@ -69,6 +87,15 @@ Your site's MCP server, actions and discovery
                              agents check first (Booking's open times, Quote's service area).
                              --availability-url, Booking only: where free times are read (an
                              empty value clears it)
+  actions bind booking --gateway calendly [--event-type <name|uri>] [--name <name>]
+                             Book into a Calendly event type: approve access on Calendly in the
+                             browser, choose the event type (or name it with --event-type), and
+                             the Booking agent books into it. Exit 2 with event_type_not_found or
+                             event_type_unbookable, and the event types there are
+  actions route status|test|disconnect [booking]
+                             The Booking agent's Calendly route: its account, event type and
+                             status; one availability check for tomorrow (never books); or
+                             disconnect it, deleting the Calendly connection nothing else uses
   actions on|off             Turn the site's action tools on or off, keeping every route
   connections list           The site's connections: name, address, secret preview, who uses each
   connections create --name <name> --url <url> [--default] [--write-env <file> [--env-name <var>]]
@@ -76,6 +103,12 @@ Your site's MCP server, actions and discovery
                              secret is shown once. --default makes it the site's default.
                              --write-env writes the secret into that env file (git must ignore
                              it) as NXIS_ACTION_SECRET or --env-name, and doesn't show it
+  connections create --calendly [--name <name>] [--event-type <name|uri>]
+                             A Calendly connection: approve access on Calendly, then choose the
+                             event type visitors book. It has no address or secret
+  connections route <booking|action|default> <name|id> [--supports-check[=false]] [--availability-url <url>]
+                             Point a route at a connection: the Booking agent at a Calendly
+                             connection, say
   connections rotate <name|id> [--yes] [--write-env <file> [--env-name <var>]]
                              A new signing secret, shown once (or written with --write-env);
                              the old one stops working. Asks first
@@ -199,6 +232,44 @@ Hosted agents (by catalog id: page, support, quote, booking ...; changes reach t
   agents handoff discord disconnect [--yes]
                              Stop handing visitors to Discord; asks first
 
+Studio (test the hosted agents as visitors get them; answers bill on the Test line, never in transcripts)
+  studio start [--agent <id>] [--active <ids>] [--page <path>] [--now <time>]
+               [--time-zone <zone>] [--device desktop|phone] [--draft <config.json>]
+                             Start a test session and make it current: the starting agent, the
+                             agents taking part (comma-separated or repeated), and the visitor's
+                             page, local time and device. --draft tests unsaved agent settings
+                             in this session only
+  studio ask "<question>" [--session <id>]
+                             Ask as the visitor; prints the answer and How it answered: searches
+                             and records cited, handoffs, guardrails, tokens and time
+  studio events [--after <n>] [--follow] [--session <id>]
+                             The session's AG-UI events; --json prints one JSON object per line
+  studio chats [--session <id>]
+                             The questions asked in the session, kept 7 days
+  studio sets                The site's test sets, with each one's last run
+  studio set show <set>      One set's tests and their checks
+  studio set create <file.json> [--name <text>]
+                             A set from a JSON file of cases (question, starting_agent,
+                             active_agents, visitor, checks)
+  studio set update <set> <file.json> [--name <text>]
+                             Replace a set's tests
+  studio set delete <set> [--yes]
+                             Delete a set and its results; asks first
+  studio run <set> [--draft <config.json>] [--yes] [--no-wait]
+                             Show the estimate, ask, run the set on NxisAI's side, and print
+                             pass or fail per test with what was expected and what the agent
+                             did. Exit 1 when a test fails; exit 2 confirmation_required with no
+                             terminal, until --yes. --draft runs it against unsaved settings
+  studio runs <set> [<run-id>]
+                             The set's last runs, or one run's results
+  studio compare --draft <config.json> "<question>" [--agent <id>] [--active <ids>]
+                 [--page <path>] [--now <time>] [--time-zone <zone>] [--device desktop|phone]
+                             Ask the live agents and the unsaved settings the same question, and
+                             print both answers and their steps side by side, marking differences
+  studio save-draft <config.json> --digest <digest> [--base-version <n>] [--yes]
+                             Save exactly the settings that were compared (the digest compare
+                             printed); asks first
+
 Other
   whoami                     Who is signed in
   logout                     Forget stored credentials
@@ -215,9 +286,12 @@ Options
   --site <id|domain>         Act on this site instead of the saved one
   --profile <name>           A name for the environment --api points at, shown by \`nxis status\`
   --no-open                  Print payment and Discord links instead of opening a browser
-  --timeout <minutes>        How long to wait for a payment (default 15), a crawl (30) or a batch (60)
-  --yes                      Skip the confirmation (autofill submit, publish, agents transcripts delete,
-                             agents dpa accept, agents handoff discord disconnect), and ask nothing else: without it, a terminal offers
+  --timeout <minutes>        How long to wait for a payment (default 15), a crawl (30), a batch (60),
+                             a Shopify import (60), a Studio answer (3) or a test set's run (30)
+  --yes                      Skip the confirmation (autofill submit, publish, shopify import start and
+                             cancel, agents transcripts delete, agents dpa accept, agents handoff
+                             discord disconnect, studio run, studio set delete, studio save-draft),
+                             and ask nothing else: without it, a terminal offers
                              to sign in, buy credits, pick the pages a batch covers, or accept the
                              agreement, when a command needs it
   --help                     This text

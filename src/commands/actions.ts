@@ -33,6 +33,12 @@ export interface ActionsBindArgs {
   connection?: string;
   webhook?: string;
   gateway?: boolean;
+  /** `--gateway calendly`: the preset to connect. */
+  preset?: string;
+  /** With a preset: the event type, by name or URI. */
+  eventType?: string;
+  /** With a preset: the connection's name. */
+  name?: string;
   selfPage?: boolean;
   /** Booking only: the route takes availability checks. Unset keeps it as it is. */
   supportsCheck?: boolean;
@@ -131,6 +137,24 @@ export async function cmdActionsBind(ctx: Ctx, args: ActionsBindArgs): Promise<v
     });
   }
   const route = routeOf(args);
+  if (route === "gateway" && args.preset !== undefined) {
+    const preset = args.preset.trim().toLowerCase();
+    if (preset !== "calendly") {
+      throw failed(`\`${plainText(args.preset)}\` is not a gateway preset. Use \`--gateway calendly\`.`, "invalid_input", { field: "gateway" });
+    }
+    if (name !== "booking" && name !== "schedule" && name !== "reserve") {
+      throw failed("Calendly takes bookings: use `nxis actions bind booking --gateway calendly`.", "invalid_input", { field: "action" });
+    }
+    const { cmdBindCalendly } = await import("./calendly.js");
+    await cmdBindCalendly(ctx, {
+      ...(args.eventType !== undefined ? { eventType: args.eventType } : {}),
+      ...(args.name !== undefined ? { name: args.name } : {}),
+    });
+    return;
+  }
+  if (args.eventType !== undefined) {
+    throw failed("--event-type goes with --gateway calendly.", "invalid_input", { field: "event_type" });
+  }
   const bookingOptions = args.supportsCheck !== undefined || args.availabilityUrl !== undefined;
   if (route === "connection" || route === "webhook") {
     await cmdBindConnection(ctx, {

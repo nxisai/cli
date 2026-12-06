@@ -62,7 +62,10 @@ import { CONNECTION_TOOLS } from "./connections.js";
 import { SETUP_TOOLS } from "./setup.js";
 import { AGENT_TOOLS } from "./agents.js";
 import { DISCORD_TOOLS } from "./discord.js";
+import { GATEWAY_TOOLS } from "./gateway.js";
 import { ORG_TOOLS } from "./orgs.js";
+import { STUDIO_TOOLS } from "./studio.js";
+import { SHOPIFY_TOOLS } from "./shopify.js";
 
 export * from "./define.js";
 export * from "./provisioning.js";
@@ -72,6 +75,8 @@ export * from "./setup.js";
 export * from "./agents.js";
 export * from "./discord.js";
 export * from "./orgs.js";
+export * from "./studio.js";
+export * from "./shopify.js";
 export {
   findSite,
   hostOf,
@@ -86,7 +91,7 @@ export {
 
 /**
  * Every tool, in the order the onboarding runs them: the organization, the plan, sites, data, MCP and discovery, then reads.
- * The connection tools sit beside `nxis_bind_mcp_action`, and the hosted agent tools come once the site
+ * The Shopify import tools follow autofill and publish. The connection tools sit beside `nxis_bind_mcp_action`, and the hosted agent tools come once the site
  * is set up; both are the CLI's own (surface `local`).
  *
  * @remarks
@@ -104,6 +109,7 @@ export const TOOLS: readonly ToolDef[] = [
   crawlSitemap,
   bulkAutofill,
   publishEntities,
+  ...SHOPIFY_TOOLS,
   enablePublicMcp,
   mcpSettings,
   bindMcpAction,
@@ -113,6 +119,8 @@ export const TOOLS: readonly ToolDef[] = [
   listInApp,
   ...AGENT_TOOLS,
   ...DISCORD_TOOLS,
+  ...STUDIO_TOOLS,
+  ...GATEWAY_TOOLS,
   listTypes,
   query,
 ];

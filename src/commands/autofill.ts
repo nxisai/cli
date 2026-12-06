@@ -304,7 +304,7 @@ export async function cmdAutofillPlan(ctx: Ctx, scope: AutofillScope = {}): Prom
  * A timeout, a dropped connection or a gateway error leaves that unknown. A tool error, a refused
  * key or a bad argument is the server answering, so nothing started.
  */
-function maybeLanded(err: unknown): boolean {
+export function maybeLanded(err: unknown): boolean {
   if (!(err instanceof CliError)) return true;
   if (err.reason === "timeout" || err.reason === "network" || err.reason === "error") return true;
   return err.reason === "request_failed" && Number(err.details["status"] ?? 0) >= 500;

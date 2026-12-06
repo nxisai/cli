@@ -1,10 +1,10 @@
 /**
- * The last crawl and autofill batch the CLI started for each site.
+ * The last crawl, autofill batch and Shopify import the CLI started for each site.
  *
  * @remarks
  * `nxis_crawl_sitemap` reports status by sitemap URL, and `nxis_bulk_autofill` by batch id. So
- * `crawl status` and `autofill status` with no arguments read what the last `submit` saved here
- * (or, for a submit whose answer was lost, the batch the CLI found it started). Nothing in this file is a secret: a sitemap URL and a batch id.
+ * `crawl status`, `autofill status` and `shopify import status` with no arguments read what the last `submit` saved here
+ * (or, for a submit whose answer was lost, the batch the CLI found it started). Nothing in this file is a secret: a sitemap URL, a batch id and an import id.
  *
  * Each entry is scoped to the environment, organization and site it was started in, so a batch
  * id from the local stack is never polled against production.
@@ -20,6 +20,8 @@ import { writePrivateFile } from "./files.js";
 export interface SiteJobs {
   crawl?: { sitemap: string; at: number };
   batch?: { batch_id: string; at: number; existing?: string; media_type?: string; pattern?: string };
+  /** The last Shopify import, with the collections it was started for, if any. */
+  shopifyImport?: { import_id: string; at: number; collection_ids?: string[] };
 }
 
 type JobsFile = Record<string, SiteJobs>;

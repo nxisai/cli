@@ -9,6 +9,63 @@ published under the `beta` dist-tag; a plain version, under `latest`.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-05
+
+Test your hosted agents from the terminal and from your coding agent with `nxis studio`, including
+test sets and comparing unsaved settings with the live agents; import a Shopify store's products
+with `nxis shopify import`; and have the Booking agent book into Calendly. Nothing changes for
+existing commands.
+
+### Added
+
+- **`nxis studio`**: test the site's hosted agents as visitors get them. `start` starts a test
+  session (the starting agent, the active agents, and the visitor's page, local time, time zone
+  and device) and saves it, renewing it when it nears expiry; its token is never printed or put in
+  `--json`. `ask "<question>"` asks as the visitor and prints the answer with How it answered:
+  searches and the records they cited, handoffs, guardrails, tokens and time. `events [--after n]
+  [--follow]` prints the session's events (one JSON object per line with `--json`), and `chats` the
+  questions asked in it.
+- **Test sets**: `nxis studio sets`, `nxis studio set show|create|update|delete` (from a JSON file
+  of cases and their checks), `nxis studio run <set>` and `nxis studio runs <set> [<run-id>]`.
+  `run` shows the estimate and asks first (`confirmation_required`, exit 2, without a terminal,
+  until `--yes`), and exits 1 (`tests_failed`) when a test fails, so CI can use it.
+- **Studio tools in `nxis mcp serve`**: `nxis_studio_start`, `nxis_studio_ask`,
+  `nxis_studio_events`, `nxis_studio_sets`, `nxis_studio_save_set`, `nxis_studio_run_set` (the
+  estimate is put to you first; refused when the client can't ask) and `nxis_studio_run_status`.
+  They return session ids, never tokens.
+- **Compare unsaved settings**: `nxis studio start --draft <config.json>` tests unsaved agent
+  settings in that session only; `nxis studio compare --draft <config.json> "<question>"` asks the
+  live agents and the draft the same question and prints both answers and their steps side by
+  side, marking what differs; `nxis studio run <set> --draft <config.json>` runs a set against the
+  draft; and `nxis studio save-draft <config.json> --digest <d> --base-version <v>` saves exactly
+  what was compared, after asking. In `nxis mcp serve`: `draft` on `nxis_studio_start` and
+  `nxis_studio_run_set`, and `nxis_studio_compare` and `nxis_studio_save_draft` (asks first).
+- New `--json` reasons: `studio_unavailable`, `studio_agent_not_runnable`, `studio_rate_limited`,
+  `studio_session_expired`, `studio_session_not_found`,
+  `no_studio_session`, `studio_busy`, `studio_answer_pending`, `invalid_device`, `invalid_page`,
+  `invalid_now`, `missing_question`, `question_too_long`, `invalid_test_set`, `missing_set`,
+  `missing_set_file`, `missing_name`, `set_not_found`, `ambiguous_set`, `set_changed`,
+  `tests_failed`, `run_pending`, `invalid_draft`, `missing_draft_file`, `draft_out_of_date`,
+  `studio_draft_too_large`, `studio_draft_changed`, `missing_digest`, `invalid_digest` and
+  `invalid_base_version`.
+- **`nxis shopify collections` and `nxis shopify import plan|start|status|list|cancel|report`**:
+  import a connected Shopify store's products as structured data, in the background. `start` plans
+  and asks first, answers at once, and is never sent twice: after a lost answer it lists the site's
+  imports and reports the one that started. A start while an import runs shows that import's
+  status instead. `status --wait` only polls, so closing the terminal stops nothing. Where the
+  import brings in collections too, `plan` shows them in its Scope line, `status --json` carries
+  the three collection counts, and `report` gives each failure a `kind`. The same calls
+  are the `nxis_shopify_collections` and `nxis_shopify_import` tools in `nxis mcp serve`.
+- **Calendly**: `nxis actions bind booking --gateway calendly [--event-type <name|uri>]` connects your
+  Calendly account and has the Booking agent book into one of its event types;
+  `nxis connections create --calendly` and `nxis connections route booking <connection>` do the same
+  in two steps, and `nxis actions route status|test|disconnect` read, test and undo the route.
+  `nxis connections list` shows each connection's kind; a Calendly connection shows its event type
+  and account, with no address or secret. In `nxis mcp serve`, `nxis_create_connection` takes
+  `kind: "calendly"` (with `event_type`, `grant_id` and `state`), and the hosted tools
+  `nxis_connect_gateway`, `nxis_list_preset_choices`, `nxis_route_status` and `nxis_route_test`
+  are passed through; `nxis_bind_mcp_action` takes `provider`, `grant_id` and `event_type`.
+
 ## [0.3.0] - 2026-11-30
 
 The Support Agent can now hand a visitor to your team in your own Discord server, from the

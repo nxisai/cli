@@ -1,6 +1,6 @@
 {
   "about": "The tools/list results the tool definitions in src/tools/ are checked against. Re-record with `node scripts/record-tools.mjs` after `npm run build`.",
-  "source": "recorded",
+  "source": "recorded 2026-11-04; nxis_shopify_collections and nxis_shopify_import generated from the server's own tool definitions (its tools/list encoding), not recorded: re-record with `node scripts/record-tools.mjs` once they are deployed",
   "recorded_at": "2026-11-04",
   "provisioning": {
     "tools": [
@@ -38,7 +38,24 @@
                 "webhook",
                 "gateway"
               ],
-              "description": "Where submissions go. 'browser' runs the action on the page that declares it and needs nothing else. 'webhook' posts to a URL the user gives you. 'gateway' is configured in the dashboard. Defaults to 'browser' when enabled is not sent; with enabled alone, the routes are left as they are."
+              "description": "Where submissions go. 'browser' runs the action on the page that declares it and needs nothing else. 'webhook' posts to a URL the user gives you. 'gateway' with provider 'calendly' books into the user's Calendly event type (connect first with nxis_connect_gateway); any other gateway is configured in the dashboard. Defaults to 'browser' when enabled is not sent; with enabled alone, the routes are left as they are."
+            },
+            "provider": {
+              "type": "string",
+              "enum": [
+                "calendly"
+              ],
+              "description": "With route 'gateway': the booking service. Sets the Booking agent's route; action may be reserve or schedule."
+            },
+            "grant_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "With provider: the grant_id nxis_connect_gateway returned."
+            },
+            "event_type": {
+              "type": "string",
+              "minLength": 1,
+              "description": "With provider: the event type visitors book, by its name or id from nxis_list_preset_choices. One the user chose."
             },
             "webhook_url": {
               "type": "string",
@@ -127,6 +144,38 @@
         }
       },
       {
+        "name": "nxis_connect_gateway",
+        "description": "Connect the user's booking service account (Calendly) so the site's Booking agent and booking actions can check availability and book into it. The first call returns consent_url, the page where the user approves access (shown to them directly where the client supports it), and state. Then call again with the same state and wait set to true: it returns grant_id once the user has approved, or status expired. Pass grant_id to nxis_list_preset_choices, then to nxis_bind_mcp_action. The link works for 10 minutes. Never returns a token.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "type": "string",
+              "description": "Site id. Required on the provisioning endpoint."
+            },
+            "provider": {
+              "type": "string",
+              "enum": [
+                "calendly"
+              ],
+              "description": "The booking service to connect. Only calendly for now."
+            },
+            "state": {
+              "type": "string",
+              "minLength": 1,
+              "description": "The state from the first call, to wait for that consent."
+            },
+            "wait": {
+              "type": "boolean",
+              "description": "With state: wait up to a minute for the user to approve."
+            }
+          },
+          "required": [
+            "provider"
+          ]
+        }
+      },
+      {
         "name": "nxis_crawl_sitemap",
         "description": "Crawl a sitemap into this site's resources. `submit` queues it and returns immediately; `status` reports the crawl's state for the same URL. Crawling runs in the background, so poll `status` until it reaches COMPLETE before doing anything that counts resources.",
         "inputSchema": {
@@ -209,6 +258,35 @@
         }
       },
       {
+        "name": "nxis_list_preset_choices",
+        "description": "List what a connected booking service account can book into: for Calendly, its active event types, each with its duration, its own booking page, bookable, and when it can't be booked through an agent, the reason (requires payment, group poll, required questions, a location that needs the visitor's input). Read-only. Ask the user which bookable one visitors book; never choose for them.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "type": "string",
+              "description": "Site id. Required on the provisioning endpoint."
+            },
+            "provider": {
+              "type": "string",
+              "enum": [
+                "calendly"
+              ],
+              "description": "The booking service to connect. Only calendly for now."
+            },
+            "grant_id": {
+              "type": "string",
+              "minLength": 1,
+              "description": "From nxis_connect_gateway."
+            }
+          },
+          "required": [
+            "provider",
+            "grant_id"
+          ]
+        }
+      },
+      {
         "name": "nxis_list_sites",
         "description": "List the sites in this organization: each site's id (what other tools take as `site`), domain, display name, whether it is verified, and its MCP server's state — enabled, public, listed in the NxisAI app. `mcp` is absent for a site whose MCP server has never been set up. Read-only.",
         "inputSchema": {
@@ -275,6 +353,46 @@
         }
       },
       {
+        "name": "nxis_route_status",
+        "description": "Where the site's Booking agent books: for Calendly, the account, the event type, its booking page and its status (connected, or the problem: needs_reconnect, event_type_unavailable, booking_limit, with what to do). Read-only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "type": "string",
+              "description": "Site id. Required on the provisioning endpoint."
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "booking"
+              ],
+              "description": "The Booking agent's route. Defaults to booking."
+            }
+          }
+        }
+      },
+      {
+        "name": "nxis_route_test",
+        "description": "Test the Booking agent's Calendly route: one availability check for tomorrow with the route's own event type. Never books. Returns ok, open_slots and any problem it found, which is recorded on the route.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "type": "string",
+              "description": "Site id. Required on the provisioning endpoint."
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "booking"
+              ],
+              "description": "The Booking agent's route. Defaults to booking."
+            }
+          }
+        }
+      },
+      {
         "name": "nxis_set_site_name",
         "description": "Set the site's display name: the title its MCP server card shows, and the name it is listed under in the NxisAI app for Claude and ChatGPT. Use the business's or site's own name, as people would search for it.",
         "inputSchema": {
@@ -291,6 +409,84 @@
           },
           "required": [
             "display_name"
+          ]
+        }
+      },
+      {
+        "name": "nxis_shopify_collections",
+        "description": "List the connected Shopify store's collections, with their ids, handles and product counts. Pass ids as collection_ids, or handles as collection_handles, to nxis_shopify_import to import only those collections. Changes nothing.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "type": "string",
+              "description": "Site id. Required on the provisioning endpoint, rejected elsewhere."
+            }
+          }
+        }
+      },
+      {
+        "name": "nxis_shopify_import",
+        "description": "Import the connected Shopify store's products as structured data, in the background. `plan` counts the products in scope and estimates the time, changing nothing: use it to get consent. `start` starts one import and answers at once with its import_id; the import keeps running on its own. If a `start` answer is lost or times out, call `status` with no import_id (it lists the latest imports) and never call `start` again: only one import runs per site. `status` reports one import, or the latest ones when import_id is omitted, and is always safe to call again. `cancel` stops an open import; products already imported are kept. `report` lists up to 100 failed products with the reason, plus a link to the full CSV. Show the user the `message` field as it is, and follow `next`. Use nxis_shopify_collections to choose collections.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "mode": {
+              "type": "string",
+              "enum": [
+                "plan",
+                "start",
+                "status",
+                "cancel",
+                "report"
+              ],
+              "description": "plan = count and estimate, changing nothing. start = start the import. status = one import, or the latest ones when import_id is omitted. cancel = stop an open import. report = the failed products."
+            },
+            "import_id": {
+              "type": "string",
+              "description": "The import, for status, cancel and report. Omit it with status to list the latest imports, e.g. after a lost start answer."
+            },
+            "collection_ids": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Import only these collections, by id (from nxis_shopify_collections). Omit for all products."
+            },
+            "collection_handles": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "Import only these collections, by handle, for a store connected by its address. Omit for all products."
+            },
+            "product_type": {
+              "type": "string",
+              "enum": [
+                "PRODUCT",
+                "PRODUCT_GROUP"
+              ],
+              "description": "start only: PRODUCT (default) or PRODUCT_GROUP, for products with variants."
+            },
+            "currency": {
+              "type": "string",
+              "description": "start only, for a store connected by its address: the price currency, e.g. USD."
+            },
+            "format": {
+              "type": "string",
+              "enum": [
+                "json",
+                "csv"
+              ],
+              "description": "report only: json (default) or csv, which also returns every entry of the report as CSV text in `csv`."
+            },
+            "site": {
+              "type": "string",
+              "description": "Site id. Required on the provisioning endpoint, rejected elsewhere."
+            }
+          },
+          "required": [
+            "mode"
           ]
         }
       },
