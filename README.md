@@ -1424,7 +1424,20 @@ one (`Sign in now? [y/N]`), shows the same link and code, waits, and then runs a
 `--json`, `--yes`, or no terminal, it stops with exit `3` and `signed_out` instead, as a script
 expects.
 
-Sign-in is handled by Auth0. Access tokens are refreshed automatically when they expire.
+Sign-in is moving from Auth0 to NxisAI's own sign-in, at `https://authorization.nxis.ai`. The flow
+is the same: the same two lines to relay, the same `--json` (`{ok, account_id, email,
+new_account}`); only the host in the link changes. This release signs in with Auth0 unless
+`NXIS_AUTH_ISSUER=nxis` is set; a later release makes NxisAI's sign-in the default.
+`NXIS_AUTH_ISSUER=auth0` goes back to Auth0 while it is still available. On NxisAI's sign-in,
+`--web` opens the sign-in page in your browser and waits for it, rather than using a local
+redirect.
+
+Access tokens are refreshed automatically when they expire, by whoever issued them, so changing
+`NXIS_AUTH_ISSUER` doesn't sign you out. When stored credentials stop working for good (their
+refresh token is refused, or Auth0 sign-ins are retired), commands exit `2` with reason
+`reauth_required`: "Your sign-in has expired. Run `nxis login` to sign in again." `nxis status`
+shows who issued the token in use (`issuer`), and `nxis logout` also revokes a refresh token from
+NxisAI's sign-in.
 
 ## Credentials
 
@@ -1460,6 +1473,7 @@ for configuring a client by hand. For Claude Code, the key is briefly in the arg
 | `NXIS_SITES_URL` | Base URL for the sites service, where `nxis agents` reads and writes the hosted agents' settings (default `https://sites.nxis.ai`, or the `--api` base URL) |
 | `NXIS_NO_BROWSER=1` | Print URLs, never launch a browser |
 | `NXIS_NO_KEYCHAIN=1` | Store credentials in a 0600 file instead of the OS keychain |
+| `NXIS_AUTH_ISSUER` | Who `nxis login` signs in with: `nxis` (NxisAI, at the authorization service: `https://authorization.nxis.ai`, or the `--api` base URL) or `auth0`. The default is the build's; this release's is `auth0` |
 | `NXIS_RELEASES_URL` | Where `nxis update` and the installer look for releases (default `https://github.com/nxisai/cli/releases`); https only, or http to this machine |
 | `NXIS_SITE_MCP_URL` | The site MCP endpoint that `nxis_list_types` and `nxis_query` are read from, instead of the one the provisioning endpoint reports for the site. Without it, against a stack other than production (`--api`, `NXIS_MCP_URL`) they are read from that stack's `/tenant/<site MCP host>/mcp` |
 
@@ -1483,9 +1497,10 @@ npm link           # put your local build on the PATH as `nxis`
 ```
 
 `npm run typecheck` checks types without emitting. The build embeds `NXIS_AUTH_CLIENT_ID` from
-the environment when it is set; without it the build still works, but can only sign in if the
-variable is set at runtime. Publishing requires it: `npm publish` refuses to run unless
-`NXIS_AUTH_CLIENT_ID` is set at build time.
+the environment when it is set; without it the build still works, but can only sign in with Auth0
+if the variable is set at runtime. Publishing requires it: `npm publish` refuses to run unless
+`NXIS_AUTH_CLIENT_ID` is set at build time. `NXIS_AUTH_ISSUER` (`auth0`, the default, or `nxis`)
+at build time sets which identity provider the build signs in with by default.
 
 The client id is a public identifier, not a secret. It is named for what it is rather than for
 the provider that issues it, so that changing provider does not change what a build sets.

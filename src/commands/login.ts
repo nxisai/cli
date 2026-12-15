@@ -1,6 +1,9 @@
 /**
  * `nxis login` — device flow by default, loopback PKCE with --web.
  *
+ * On NxisAI's issuer, `--web` opens the same device page in the browser and waits, as the
+ * loopback flow isn't offered there yet; on Auth0 it is loopback PKCE as before.
+ *
  * @remarks
  * The device code is what an agent can safely relay: a URL and eight characters, neither of
  * which is a credential. The agent reads them off stdout and tells the user; the user checks
@@ -8,10 +11,11 @@
  * a relayed-link attack.
  */
 
-import { loginViaBrowser, pollForDeviceToken, requestDeviceCode } from "../auth.js";
+import { loginViaBrowser, pollForDeviceToken, requestDeviceCode, type SignInCredentials } from "../auth.js";
+import { getAccount } from "../api/accounts.js";
 import { openUrl } from "../browser.js";
 import type { Ctx } from "../context.js";
-import { saveCredentials, type StoredCredentials } from "../credentials.js";
+import { saveCredentials } from "../credentials.js";
 import { needsUser } from "../errors.js";
 import { bold } from "../output.js";
 import { refreshAccessToken } from "../auth.js";
@@ -33,7 +37,7 @@ export interface LoginArgs {
  */
 export async function cmdLogin(ctx: Ctx, args: LoginArgs): Promise<void> {
   const { io } = ctx;
-  const creds = args.web ? await loginViaBrowser(ctx.config) : await deviceLogin(ctx);
+  const creds = args.web && ctx.config.auth.issuer === "auth0" ? await loginViaBrowser(ctx.config) : await deviceLogin(ctx);
   const { accountId, email, newAccount } = await completeSignIn(ctx, creds);
 
   io.emit(
@@ -53,15 +57,21 @@ export interface SignedIn {
  * Finishes a sign-in: picks up the account claim if the first token lacks it, and stores the
  * credentials.
  *
+ * @remarks
+ * Only Auth0 can issue a first token without the account claim: NxisAI's issuer creates the
+ * account before it signs anything, so its sign-ins skip the refresh, and say themselves whether
+ * the account is new. Its tokens carry no email, so the account's profile supplies it.
+ *
  * @throws CliError `no_account_claim` (exit 2) when the claim is still missing after a refresh.
  */
-export async function completeSignIn(ctx: Ctx, first: StoredCredentials): Promise<SignedIn> {
-  let creds = first;
+export async function completeSignIn(ctx: Ctx, first: SignInCredentials): Promise<SignedIn> {
+  const { newAccount: issuerSaysNew, ...stored } = first;
+  let creds = stored;
   let claims = decodeJwt(creds.accessToken);
   let accountId = accountIdFromClaims(claims);
 
-  let newAccount = false;
-  if (!accountId && creds.refreshToken) {
+  let newAccount = issuerSaysNew ?? false;
+  if (!accountId && creds.refreshToken && creds.issuer !== "nxis") {
     ctx.io.note("Finishing account setup…");
     creds = await refreshAccessToken(ctx.config, creds.refreshToken);
     claims = decodeJwt(creds.accessToken);
@@ -78,7 +88,11 @@ export async function completeSignIn(ctx: Ctx, first: StoredCredentials): Promis
       "no_account_claim",
     );
   }
-  return { accountId, email: emailFromClaims(claims), newAccount };
+  let email = emailFromClaims(claims);
+  if (!email && creds.issuer === "nxis") {
+    email = (await getAccount(ctx.config, creds.accessToken, accountId).catch(() => null))?.email ?? null;
+  }
+  return { accountId, email, newAccount };
 }
 
 /**

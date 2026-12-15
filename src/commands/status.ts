@@ -33,6 +33,8 @@ export async function cmdStatus(ctx: Ctx): Promise<void> {
     email: emailFromClaims(claims),
     profile: config.profile,
     api: config.endpoints.billing,
+    // Who issued the token in use, or who `nxis login` would sign in with.
+    issuer: issuerOf(token, config),
     orgs: [],
     active_org: currentOrg(ctx),
     // The saved value only; it is not checked against the provisioning endpoint here.
@@ -71,6 +73,12 @@ export async function cmdStatus(ctx: Ctx): Promise<void> {
   io.emit(state, () => renderHuman(state));
 }
 
+/** The token's `iss`, or the configured identity provider's address when there's no token. */
+function issuerOf(token: string | null, config: Ctx["config"]): string {
+  const iss = token ? decodeJwt(token)?.["iss"] : undefined;
+  return typeof iss === "string" && iss ? iss.replace(/\/+$/, "") : config.auth.baseUrl;
+}
+
 /** Whether this project's `.mcp.json` already has the NxisAI MCP server. */
 function mcpInstalled(): boolean {
   const path = join(process.cwd(), ".mcp.json");
@@ -92,6 +100,7 @@ function renderHuman(state: Record<string, unknown>): string {
     return lines.join("\n");
   }
   lines.push(`Signed in as ${state["email"] ?? state["account_id"]}`);
+  lines.push(`Issuer: ${state["issuer"]}`);
 
   const orgs = state["orgs"] as Array<{ id: string; name: string | null }>;
   if (orgs.length === 0) {

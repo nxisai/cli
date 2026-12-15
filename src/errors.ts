@@ -55,6 +55,17 @@ export function needsUser(
   return new CliError(message, { exitCode: ExitCode.NEEDS_USER, reason, details });
 }
 
+/** What the CLI says when stored credentials stop working and only signing in again helps. */
+export const REAUTH_MESSAGE = "Your sign-in has expired. Run `nxis login` to sign in again.";
+
+/**
+ * Stored credentials no longer work: their refresh token was refused, or the identity provider
+ * that issued them was retired. Exit 2, reason `reauth_required`: sign in again, don't retry.
+ */
+export function reauthRequired(details: Record<string, unknown> = {}): CliError {
+  return needsUser(REAUTH_MESSAGE, "reauth_required", details);
+}
+
 /** Signed out, token expired, or not an owner of the organization. */
 export function notAuthorized(
   message: string,

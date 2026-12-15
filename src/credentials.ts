@@ -19,7 +19,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, rmSync } from "node:fs";
-import { credentialsPath, provisioningKeysPath } from "./config.js";
+import { credentialsPath, provisioningKeysPath, type AuthIssuer } from "./config.js";
 import type { KeyEnv } from "./api/apikeys.js";
 import { writePrivateFile } from "./files.js";
 
@@ -39,6 +39,11 @@ export interface StoredCredentials {
    * anywhere else. Absent on credentials saved before this existed, which only production accepts.
    */
   endpoints?: string;
+  /**
+   * The identity provider that issued them, where they are refreshed and revoked. Absent on
+   * credentials saved before this existed, which Auth0 issued.
+   */
+  issuer?: AuthIssuer;
 }
 
 /** Runs a command synchronously; never throws. */

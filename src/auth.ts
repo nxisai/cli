@@ -7,15 +7,19 @@
  * never touches a credential. `--web` is the loopback-PKCE alternative for someone sitting
  * at their own machine (RFC 8252).
  *
- * Both need an Auth0 Native application client id with the Device Code grant enabled. Without
+ * Two identity providers speak the same flow: NxisAI's own issuer (the authorization service) and
+ * Auth0, which it replaces. `config.auth` says which one a run uses, and stored credentials
+ * remember which one issued them, so each is refreshed and revoked where it came from.
+ *
+ * On Auth0 both need a Native application client id with the Device Code grant enabled. Without
  * one, login fails with a message saying so rather than an opaque Auth0 error.
  */
 
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { endpointKey, type Config } from "./config.js";
-import { failed, needsUser, notAuthorized } from "./errors.js";
+import { authConfigFor, endpointKey, type AuthConfig, type AuthIssuer, type Config } from "./config.js";
+import { CliError, failed, needsUser, notAuthorized, REAUTH_MESSAGE, reauthRequired } from "./errors.js";
 import { traceRequest, traceResponse } from "./trace.js";
 import { plainText } from "./output.js";
 import { openUrl } from "./browser.js";
@@ -59,12 +63,28 @@ interface TokenResponse {
   refresh_token?: string;
   expires_in?: number;
   token_type?: string;
+  /** NxisAI's issuer only: whether this sign-in created the account. */
+  new_account?: boolean;
 }
 
-/** An Auth0 error body. */
-interface Auth0Error {
+/** An OAuth error body (RFC 6749 section 5.2). */
+interface OAuthError {
   error?: string;
   error_description?: string;
+  /** A gateway that passes a gRPC refusal through says `<error>: <description>` here instead. */
+  message?: string;
+}
+
+/** Credentials from a sign-in, and whether it created the account (when the issuer says). */
+export type SignInCredentials = StoredCredentials & { newAccount?: boolean };
+
+export { REAUTH_MESSAGE, reauthRequired };
+
+/** `error` and `error_description`, from an OAuth body or a passed-through `<error>: <description>`. */
+function oauthError(body: OAuthError): { error?: string; description?: string } {
+  if (body.error) return { error: body.error, description: body.error_description };
+  const m = typeof body.message === "string" ? /^([a-z_]+): (.*)$/s.exec(body.message) : null;
+  return m ? { error: m[1], description: m[2] } : {};
 }
 
 /**
@@ -108,12 +128,13 @@ async function postForm<T>(url: string, form: Record<string, string>): Promise<T
   try {
     parsed = text ? JSON.parse(text) : null;
   } catch {
-    throw failed(`Auth0 returned a non-JSON response from ${url}`, "auth_bad_response");
+    throw failed(`The sign-in service returned a non-JSON response from ${url}`, "auth_bad_response", { status: res.status });
   }
   if (!res.ok) {
-    const err = (parsed ?? {}) as Auth0Error;
-    const e = failed(plainText(err.error_description ?? err.error ?? `HTTP ${res.status}`), err.error ?? "auth_error");
+    const err = oauthError((parsed ?? {}) as OAuthError);
+    const e = failed(plainText(err.description ?? err.error ?? `HTTP ${res.status}`), err.error ?? "auth_error");
     (e.details as Record<string, unknown>)["provider_error"] = err.error ?? null;
+    (e.details as Record<string, unknown>)["status"] = res.status;
     throw e;
   }
   return parsed as T;
@@ -122,7 +143,7 @@ async function postForm<T>(url: string, form: Record<string, string>): Promise<T
 /** Starts the device flow. */
 export async function requestDeviceCode(config: Config): Promise<DeviceCodeGrant> {
   assertClientConfigured(config);
-  return postForm<DeviceCodeGrant>(`https://${config.auth.domain}/oauth/device/code`, {
+  return postForm<DeviceCodeGrant>(`${config.auth.baseUrl}/oauth/device/code`, {
     client_id: config.auth.clientId,
     scope: SCOPES,
     audience: config.auth.audience,
@@ -145,7 +166,7 @@ export async function pollForDeviceToken(
   grant: DeviceCodeGrant,
   onTick?: (elapsedMs: number) => void,
   signal?: AbortSignal,
-): Promise<StoredCredentials> {
+): Promise<SignInCredentials> {
   const started = Date.now();
   let intervalMs = (grant.interval ?? 5) * 1000;
   const deadline = started + grant.expires_in * 1000;
@@ -162,7 +183,7 @@ export async function pollForDeviceToken(
     }
 
     try {
-      const token = await postForm<TokenResponse>(`https://${config.auth.domain}/oauth/token`, {
+      const token = await postForm<TokenResponse>(`${config.auth.baseUrl}/oauth/token`, {
         grant_type: "urn:ietf:params:oauth:grant-type:device_code",
         device_code: grant.device_code,
         client_id: config.auth.clientId,
@@ -247,7 +268,7 @@ export async function loginViaBrowser(config: Config): Promise<StoredCredentials
       server.close();
 
       const port = (server.address() as AddressInfo).port;
-      postForm<TokenResponse>(`https://${config.auth.domain}/oauth/token`, {
+      postForm<TokenResponse>(`${config.auth.baseUrl}/oauth/token`, {
         grant_type: "authorization_code",
         client_id: config.auth.clientId,
         code,
@@ -263,7 +284,7 @@ export async function loginViaBrowser(config: Config): Promise<StoredCredentials
     server.listen(0, "127.0.0.1", () => {
       const port = (server.address() as AddressInfo).port;
       const authorizeUrl =
-        `https://${config.auth.domain}/authorize?` +
+        `${config.auth.baseUrl}/authorize?` +
         new URLSearchParams({
           response_type: "code",
           client_id: config.auth.clientId,
@@ -282,32 +303,81 @@ export async function loginViaBrowser(config: Config): Promise<StoredCredentials
 }
 
 /**
- * Exchanges a refresh token for new credentials.
+ * Exchanges a refresh token for new credentials, at the identity provider that issued it.
  *
  * @remarks
  * Auth0 omits the refresh token when rotation is off; the existing one is kept in that case.
+ * NxisAI's issuer always rotates it.
+ *
+ * @param issuer - Who issued the refresh token; the configured provider when not given.
  */
 export async function refreshAccessToken(
   config: Config,
   refreshToken: string,
+  issuer: AuthIssuer = config.auth.issuer,
 ): Promise<StoredCredentials> {
-  assertClientConfigured(config);
-  const token = await postForm<TokenResponse>(`https://${config.auth.domain}/oauth/token`, {
+  const at = { ...config, auth: issuer === config.auth.issuer ? config.auth : authConfigFor(issuer, config.endpoints) };
+  assertClientConfigured(at);
+  const token = await postForm<TokenResponse>(`${at.auth.baseUrl}/oauth/token`, {
     grant_type: "refresh_token",
-    client_id: config.auth.clientId,
+    client_id: at.auth.clientId,
     refresh_token: refreshToken,
   });
-  return toCredentials(token, config, refreshToken);
+  const { newAccount: _ignored, ...creds } = toCredentials(token, at, refreshToken);
+  return creds;
 }
 
-/** Converts a token response into stored credentials, bound to the endpoints in use. */
-function toCredentials(token: TokenResponse, config: Config, fallbackRefresh?: string): StoredCredentials {
+/**
+ * Revokes a refresh token at NxisAI's issuer (RFC 7009), for `nxis logout`.
+ *
+ * @remarks
+ * Best effort: signing out locally never waits on, or fails for, the network. Auth0 refresh tokens
+ * aren't revoked here, as before.
+ *
+ * @returns Whether the issuer confirmed it.
+ */
+export async function revokeRefreshToken(config: Config, creds: StoredCredentials): Promise<boolean> {
+  if (creds.issuer !== "nxis" || !creds.refreshToken) return false;
+  const auth: AuthConfig = authConfigFor("nxis", config.endpoints);
+  const url = `${auth.baseUrl}/oauth/revoke`;
+  const headers = { "content-type": "application/x-www-form-urlencoded" };
+  traceRequest({ method: "POST", url, headers, form: { token: "[redacted]", client_id: auth.clientId } });
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: new URLSearchParams({ token: creds.refreshToken, client_id: auth.clientId }).toString(),
+      signal: AbortSignal.timeout(10_000),
+    });
+    traceResponse(res.status, url);
+    return res.ok;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether a failed refresh means the refresh token will never work again: the provider answered
+ * and refused it, or (a provider that was retired) answered with something that isn't OAuth.
+ * A provider that is down for now (5xx, `temporarily_unavailable`) isn't that.
+ */
+function refusedForGood(err: CliError): boolean {
+  if (err.reason === "auth_client_missing") return false;
+  const status = err.details["status"];
+  if (typeof status === "number" && status >= 500) return false;
+  return err.reason !== "temporarily_unavailable";
+}
+
+/** Converts a token response into stored credentials, bound to the endpoints and the issuer in use. */
+function toCredentials(token: TokenResponse, config: Config, fallbackRefresh?: string): SignInCredentials {
   return {
     accessToken: token.access_token,
     refreshToken: token.refresh_token ?? fallbackRefresh,
     expiresAt: token.expires_in ? Math.floor(Date.now() / 1000) + token.expires_in : undefined,
     profile: config.profile,
     endpoints: endpointKey(config.endpoints),
+    issuer: config.auth.issuer,
+    ...(typeof token.new_account === "boolean" ? { newAccount: token.new_account } : {}),
   };
 }
 
@@ -356,7 +426,17 @@ export async function getAccessToken(config: Config): Promise<string> {
   if (!creds.refreshToken) {
     throw notAuthorized("Your session expired. Run `nxis login`.", "session_expired");
   }
-  const refreshed = await refreshAccessToken(config, creds.refreshToken);
+  // Credentials saved before the issuer was recorded came from Auth0, the only one there was.
+  const issuer = creds.issuer ?? "auth0";
+  let refreshed: StoredCredentials;
+  try {
+    refreshed = await refreshAccessToken(config, creds.refreshToken, issuer);
+  } catch (err) {
+    // The identity provider answered and refused: the refresh token is spent, revoked, or its
+    // provider retired. Only a new sign-in helps. A network failure is rethrown as it is.
+    if (err instanceof CliError && refusedForGood(err)) throw reauthRequired();
+    throw err;
+  }
   saveCredentials(refreshed);
   return refreshed.accessToken;
 }

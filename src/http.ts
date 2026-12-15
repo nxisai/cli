@@ -8,7 +8,9 @@
  * doing in a browser, and a wait has to stay legible while it happens.
  */
 
-import { CliError, ExitCode, failed, notAuthorized } from "./errors.js";
+import { CliError, ExitCode, failed, notAuthorized, reauthRequired } from "./errors.js";
+import { configuredIssuer } from "./config.js";
+import { decodeJwt } from "./tokens.js";
 import { isDryRun, redactBody, traceRequest, traceResponse } from "./trace.js";
 import { plainText } from "./output.js";
 
@@ -254,6 +256,24 @@ function fallbackMessage(status: number, body: string): string {
 }
 
 /**
+ * Whether a token comes from Auth0 while this run signs in with NxisAI's issuer.
+ *
+ * @remarks
+ * Such a token keeps working until the services stop accepting Auth0's. A 401 for one then means
+ * signing in again, which `reauth_required` says, rather than a plain `signed_out`.
+ */
+function fromRetiredIssuer(token: string): boolean {
+  let issuer: string;
+  try {
+    issuer = configuredIssuer();
+  } catch {
+    return false;
+  }
+  const iss = decodeJwt(token)?.["iss"];
+  return issuer === "nxis" && typeof iss === "string" && /^https:\/\/[^/]+\.auth0\.com\/?$/.test(iss);
+}
+
+/**
  * Calls a JSON endpoint and maps failures onto the exit-code contract.
  *
  * @param url - The full URL.
@@ -362,6 +382,8 @@ async function requestOnce<T>(url: string, opts: RequestOptions): Promise<T | nu
     const text = withGrpcStatus(await res.text().catch(() => ""), res.headers);
     const message = extractMessage(res.status, text);
     if (res.status === 401) {
+      // A token from a provider this build no longer signs in with: only a new sign-in helps.
+      if (token && fromRetiredIssuer(token)) throw reauthRequired({ status: 401 });
       throw notAuthorized(`${message} — run \`nxis login\``, "signed_out", { status: 401 });
     }
     if (res.status === 403) {

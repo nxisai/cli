@@ -9,6 +9,29 @@ published under the `beta` dist-tag; a plain version, under `latest`.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
+Get ready for NxisAI's own sign-in. `nxis login` can sign in with NxisAI at
+`https://authorization.nxis.ai` instead of Auth0; this release still uses Auth0 unless you opt in,
+so nothing changes for existing sign-ins.
+
+### Added
+
+- **`NXIS_AUTH_ISSUER`**: `nxis` signs in with NxisAI's own sign-in, `auth0` with Auth0 (this
+  release's default). The flow is the same: open the link, enter the code, and `--json` still
+  prints `{ok, account_id, email, new_account}`. On NxisAI's sign-in, `--web` opens the sign-in
+  page in your browser instead of using a local redirect.
+- **`nxis status`** shows who issued the token in use (`issuer`, and an `Issuer:` line).
+
+### Changed
+
+- Access tokens are refreshed by whoever issued them, so changing `NXIS_AUTH_ISSUER` doesn't sign
+  you out.
+- When stored credentials stop working for good (their refresh token is refused, or Auth0
+  sign-ins are retired), commands exit `2` with reason `reauth_required` and say to run
+  `nxis login` again, instead of a generic sign-in error.
+- `nxis logout` also revokes a refresh token from NxisAI's sign-in.
+
 ## [0.4.0] - 2026-12-05
 
 Test your hosted agents from the terminal and from your coding agent with `nxis studio`, including

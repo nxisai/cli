@@ -13,6 +13,9 @@
 # - An `npm` environment, with a deployment rule allowing tags `v*.*.*`.
 # - A repository variable NXIS_AUTH_CLIENT_ID: the public OAuth client id
 #   the build embeds. The publish refuses to run without it.
+# - Optionally, a repository variable NXIS_AUTH_ISSUER: `nxis` makes the
+#   build sign in with NxisAI's own issuer by default; unset or `auth0`,
+#   with Auth0. Set it when Auth0 sign-ins are switched off.
 # - npmjs.com: a trusted publisher for @nxisai/cli, naming nxisai/cli, this
 #   workflow file and the `npm` environment.
 # - In the `npm` environment, the secret NXIS_RELEASE_SIGNING_KEY: the
@@ -116,6 +119,7 @@ jobs:
           VERSION: ${{ needs.check.outputs.version }}
           DIST_TAG: ${{ needs.check.outputs.dist_tag }}
           NXIS_AUTH_CLIENT_ID: ${{ vars.NXIS_AUTH_CLIENT_ID }}
+          NXIS_AUTH_ISSUER: ${{ vars.NXIS_AUTH_ISSUER }}
           REPOSITORY_PRIVATE: ${{ github.event.repository.private }}
         run: |
           # Trusted publishing needs npm 11.5.1 or newer; Node 22 ships npm 10.
@@ -146,6 +150,7 @@ jobs:
       - name: Build every platform
         env:
           NXIS_AUTH_CLIENT_ID: ${{ vars.NXIS_AUTH_CLIENT_ID }}
+          NXIS_AUTH_ISSUER: ${{ vars.NXIS_AUTH_ISSUER }}
         run: |
           node scripts/build-config.mjs --require
           node release/build.mjs

@@ -308,6 +308,7 @@ Environment
                              https://nxis.ai/dpa; each version at <url>/<version>)
   NXIS_NO_BROWSER=1          Print URLs instead of opening a browser
   NXIS_NO_KEYCHAIN=1         Store credentials in a file instead of the OS keychain
+  NXIS_AUTH_ISSUER           Sign in with nxis (NxisAI) or auth0; default: the build's
 
 Exit codes
   0  done     2  needs you (sign-in or payment pending)     3  not authorized     1  failed

@@ -11,7 +11,7 @@
 
 import { homedir } from "node:os";
 import { join } from "node:path";
-import { BUILD_CLIENT_ID } from "./build-config.js";
+import { BUILD_AUTH_ISSUER, BUILD_CLIENT_ID } from "./build-config.js";
 import { CliError } from "./errors.js";
 
 /** Base URLs for each service the CLI talks to. */
@@ -29,6 +29,16 @@ export interface Endpoints {
 }
 
 /**
+ * Which identity provider signs the CLI in.
+ *
+ * @remarks
+ * `nxis` is NxisAI's own issuer, the authorization service at {@link PRODUCTION_ENDPOINTS}; `auth0`
+ * is the provider it replaces. Both use the same device flow. A build embeds its default, and
+ * `NXIS_AUTH_ISSUER` picks the other one for a run.
+ */
+export type AuthIssuer = "auth0" | "nxis";
+
+/**
  * Identity provider settings used for sign-in.
  *
  * @remarks
@@ -36,8 +46,15 @@ export interface Endpoints {
  * change the variables a build or a deployment sets.
  */
 export interface AuthConfig {
+  /** Which identity provider this is. */
+  issuer: AuthIssuer;
   /** The identity provider's domain. */
   domain: string;
+  /**
+   * Where its OAuth endpoints are (`/oauth/device/code`, `/oauth/token`): `https://<domain>` for
+   * Auth0, and the authorization service's base URL for NxisAI's issuer, so `--api` moves it too.
+   */
+  baseUrl: string;
   /**
    * The CLI's Native application client id, with the Device Code grant enabled.
    *
@@ -91,6 +108,61 @@ export const AUTH_DOMAIN = "nxis-ai.us.auth0.com";
 
 /** The API audience that user access tokens are issued for. */
 export const AUTH_AUDIENCE = "https://accounts.nxis.ai";
+
+/**
+ * The CLI's client id on NxisAI's issuer. A public identifier: the CLI is a public client and
+ * sends no secret.
+ */
+export const NXIS_CLIENT_ID = "nxis-cli";
+
+/** The identity provider a build signs in with when `NXIS_AUTH_ISSUER` doesn't say. */
+export const DEFAULT_AUTH_ISSUER: AuthIssuer = BUILD_AUTH_ISSUER;
+
+/**
+ * The identity provider for this run: `NXIS_AUTH_ISSUER` (`auth0` or `nxis`), else the build's.
+ *
+ * @throws CliError `invalid_auth_issuer` for any other value.
+ */
+export function configuredIssuer(): AuthIssuer {
+  const value = present(process.env.NXIS_AUTH_ISSUER)?.toLowerCase();
+  if (value === undefined) return DEFAULT_AUTH_ISSUER;
+  if (value === "auth0" || value === "nxis") return value;
+  throw new CliError(`NXIS_AUTH_ISSUER must be auth0 or nxis (got "${value}")`, {
+    reason: "invalid_auth_issuer",
+    details: { value },
+  });
+}
+
+/**
+ * The sign-in settings for one identity provider.
+ *
+ * @remarks
+ * Credentials remember which provider issued them, and are refreshed there, so changing
+ * `NXIS_AUTH_ISSUER` never sends a refresh token to the other one.
+ *
+ * @param issuer - The identity provider.
+ * @param endpoints - The services in use; NxisAI's issuer is the authorization service.
+ */
+export function authConfigFor(issuer: AuthIssuer, endpoints: Endpoints): AuthConfig {
+  const audience = process.env.NXIS_AUTH_AUDIENCE ?? AUTH_AUDIENCE;
+  if (issuer === "nxis") {
+    return {
+      issuer,
+      domain: new URL(endpoints.authorization).host,
+      baseUrl: trimSlashes(endpoints.authorization),
+      clientId: NXIS_CLIENT_ID,
+      audience,
+    };
+  }
+  const domain = process.env.NXIS_AUTH_DOMAIN ?? AUTH_DOMAIN;
+  return {
+    issuer,
+    domain,
+    baseUrl: `https://${domain}`,
+    clientId: process.env.NXIS_AUTH_CLIENT_ID || AUTH_CLIENT_ID,
+    audience,
+  };
+}
 
 /**
  * The Native application's client id, embedded at build time.
@@ -289,11 +361,7 @@ export function resolveConfig(opts: {
 
   return {
     endpoints,
-    auth: {
-      domain: process.env.NXIS_AUTH_DOMAIN ?? AUTH_DOMAIN,
-      clientId: process.env.NXIS_AUTH_CLIENT_ID || AUTH_CLIENT_ID,
-      audience: process.env.NXIS_AUTH_AUDIENCE ?? AUTH_AUDIENCE,
-    },
+    auth: authConfigFor(configuredIssuer(), endpoints),
     isProduction: !overridden,
     profile,
   };
