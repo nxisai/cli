@@ -21,6 +21,7 @@ import { mcpSiteCommand } from "./commands/mcp-site.js";
 import { cmdActionsBind, cmdActionsSwitch } from "./commands/actions.js";
 import { runConnections, supportsCheckFlag } from "./commands/connections.js";
 import { cmdDiscoveryFiles } from "./commands/discovery.js";
+import { cmdBotsAllowlist, cmdBotsCheck } from "./commands/bots.js";
 import { cmdQuery, cmdTypes } from "./commands/reads.js";
 import { cmdSignup } from "./commands/signup.js";
 import { runKeys } from "./commands/keys.js";
@@ -270,6 +271,13 @@ export async function main(argv: string[], retried = false): Promise<number> {
           write: bool(flags, "write"),
           ...(str(flags, "out") ? { out: str(flags, "out") as string } : {}),
         });
+        break;
+      }
+
+      case "bots": {
+        if (sub === "check") await cmdBotsCheck(ctx);
+        else if (sub === "allowlist") await cmdBotsAllowlist(ctx, str(flags, "plan") !== undefined ? { plan: str(flags, "plan") as string } : {});
+        else throw new CliError("Try `nxis bots check` or `nxis bots allowlist [--plan free|pro|business|enterprise]`.", { reason: "unknown_command" });
         break;
       }
 

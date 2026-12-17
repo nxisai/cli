@@ -9,6 +9,24 @@ published under the `beta` dist-tag; a plain version, under `latest`.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-17
+
+Find out whether NxisAI's tools can reach your site, and what to allow on Cloudflare when they
+can't, with `nxis bots check` and `nxis bots allowlist`. Both only read, and nothing changes for
+existing commands.
+
+### Added
+
+- **`nxis bots check [--json]`**: whether NxisAI's tools (NxisAI-Autofill, NxisAI-Audit,
+  NxisAI-Sitemap) got through the last time each fetched your site in the past 30 days, or were
+  blocked by a Cloudflare challenge (`blocked (challenge)`) or another block. Exits 0 either way;
+  `--json` has `blocked`.
+- **`nxis bots allowlist [--plan free|pro|business|enterprise] [--json]`**: what to allow on your
+  Cloudflare plan so NxisAI's tools get in, with an optional custom rule that lets in only them.
+  Every plan without `--plan`. Changes nothing in Cloudflare.
+- Both are also MCP tools, `nxis_bot_check` and `nxis_bot_allowlist`, in `nxis mcp serve`, and
+  `--json` prints their result exactly.
+
 ## [0.5.0] - 2026-12-11
 
 Get ready for NxisAI's own sign-in. `nxis login` can sign in with NxisAI at

@@ -125,6 +125,11 @@ Your site's MCP server, actions and discovery
   discovery files [--write] [--out <dir>]
                              Print llms.txt, agents.md and the AI catalogs; --write merges them
                              into public/ or static/ (or --out), showing a diff, never overwriting
+  bots check                 Whether NxisAI's tools reached the site the last time each fetched
+                             it (past 30 days), or were blocked by Cloudflare
+  bots allowlist [--plan free|pro|business|enterprise]
+                             What to allow on your Cloudflare plan so NxisAI's tools get in;
+                             every plan without --plan
   types [--limit n]          The types the site's MCP server serves, with counts
   query <type> [--text <q>] [--filter path=op:value …] [--limit n] [--exact]
                [--page-token <t>]

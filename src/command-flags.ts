@@ -138,6 +138,8 @@ export const COMMAND_FLAGS: Readonly<Record<string, CommandSpec>> = {
   "connections test": { flags: ["action", "turn-on-checks"] },
 
   "discovery files": { flags: ["write", "out"] },
+  "bots check": { flags: [] },
+  "bots allowlist": { flags: ["plan"] },
   types: { flags: ["limit"] },
   query: { flags: ["text", "filter", "limit", "exact", "page-token"] },
 

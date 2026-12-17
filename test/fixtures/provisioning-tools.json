@@ -1,6 +1,6 @@
 {
   "about": "The tools/list results the tool definitions in src/tools/ are checked against. Re-record with `node scripts/record-tools.mjs` after `npm run build`.",
-  "source": "recorded 2026-11-04; nxis_shopify_collections and nxis_shopify_import generated from the server's own tool definitions (its tools/list encoding), not recorded: re-record with `node scripts/record-tools.mjs` once they are deployed",
+  "source": "recorded 2026-11-04; nxis_shopify_collections, nxis_shopify_import, nxis_bot_check and nxis_bot_allowlist generated from the server's own tool definitions (its tools/list encoding), not recorded: re-record with `node scripts/record-tools.mjs` once they are deployed",
   "recorded_at": "2026-11-04",
   "provisioning": {
     "tools": [
@@ -75,6 +75,38 @@
                 "schedule"
               ],
               "description": "Route only this kind of action, leaving the rest on the default. Omit to set the default."
+            }
+          }
+        }
+      },
+      {
+        "name": "nxis_bot_allowlist",
+        "description": "Get the steps to let NxisAI's tools into a site on Cloudflare, for the site's Cloudflare plan: what to set in Cloudflare, and an optional custom rule that lets in only NxisAI's tools. Read-only; it changes nothing in Cloudflare. Without a plan, every plan's steps.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "plan": {
+              "type": "string",
+              "enum": [
+                "free",
+                "pro",
+                "business",
+                "enterprise"
+              ],
+              "description": "The site's Cloudflare plan. Leave it out for every plan."
+            }
+          }
+        }
+      },
+      {
+        "name": "nxis_bot_check",
+        "description": "Check whether NxisAI's tools (NxisAI-Autofill, NxisAI-Audit, NxisAI-Sitemap) got through the last time each fetched the site in the past 30 days, or were blocked by a Cloudflare challenge or another block. Read-only. When one is blocked, nxis_bot_allowlist gives the steps to allow them on the site's Cloudflare plan.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "type": "string",
+              "description": "Site id. Required on the provisioning endpoint."
             }
           }
         }

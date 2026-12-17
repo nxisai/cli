@@ -66,6 +66,7 @@ import { GATEWAY_TOOLS } from "./gateway.js";
 import { ORG_TOOLS } from "./orgs.js";
 import { STUDIO_TOOLS } from "./studio.js";
 import { SHOPIFY_TOOLS } from "./shopify.js";
+import { BOT_TOOLS } from "./bots.js";
 
 export * from "./define.js";
 export * from "./provisioning.js";
@@ -77,6 +78,7 @@ export * from "./discord.js";
 export * from "./orgs.js";
 export * from "./studio.js";
 export * from "./shopify.js";
+export * from "./bots.js";
 export {
   findSite,
   hostOf,
@@ -121,6 +123,7 @@ export const TOOLS: readonly ToolDef[] = [
   ...DISCORD_TOOLS,
   ...STUDIO_TOOLS,
   ...GATEWAY_TOOLS,
+  ...BOT_TOOLS,
   listTypes,
   query,
 ];

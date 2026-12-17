@@ -261,6 +261,9 @@ nxis studio runs <set> [<run-id>]
 nxis studio compare --draft <config.json> "<question>"
                                  The live agents and unsaved settings, side by side
 nxis studio save-draft <config.json> --digest <digest> [--base-version <n>] [--yes]
+nxis bots check                  Whether NxisAI's tools reached the site, or Cloudflare blocked them
+nxis bots allowlist [--plan free|pro|business|enterprise]
+                                 What to allow on your Cloudflare plan so NxisAI's tools get in
 nxis types                       Types the site's MCP server serves, with counts
 nxis query <type> [--text <q>] [--filter path=op:value …] [--limit n] [--exact] [--page-token <t>]
 nxis whoami                      Who is signed in
@@ -1384,6 +1387,15 @@ exists (build folders such as `dist/` are never chosen). Nothing is overwritten:
 The files are written, then a unified diff of every change is printed; with `--dry-run`, only the
 diff, and nothing is written. A second run changes nothing. Deploy afterwards: nothing is
 discoverable until the files are live.
+
+**`nxis bots check`** says, for each of NxisAI's tools (NxisAI-Autofill, NxisAI-Audit,
+NxisAI-Sitemap), whether it got through the last time it fetched the site in the past 30 days:
+`ok`, `blocked (challenge)` for a Cloudflare challenge, `blocked` for another block, or not seen.
+**`nxis bots allowlist`** prints what to allow on your Cloudflare plan (`--plan free`, `pro`,
+`business` or `enterprise`; every plan without it), with an optional custom rule that lets in only
+NxisAI's tools. Both only read: nothing in Cloudflare changes. Their `--json` is exactly the
+result of the MCP tools `nxis_bot_check` and `nxis_bot_allowlist`. A blocked tool exits 0, with
+`blocked: true`.
 
 **`nxis types`** and **`nxis query <type>`** read the site's published records from its own MCP
 endpoint, without a key, so they need `nxis mcp public on` first (`site_mcp_not_public` or
