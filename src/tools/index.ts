@@ -42,6 +42,7 @@
 
 import type { ToolDef } from "./define.js";
 import {
+  agentAccess,
   aioFiles,
   bindMcpAction,
   bulkAutofill,
@@ -67,6 +68,7 @@ import { ORG_TOOLS } from "./orgs.js";
 import { STUDIO_TOOLS } from "./studio.js";
 import { SHOPIFY_TOOLS } from "./shopify.js";
 import { BOT_TOOLS } from "./bots.js";
+import { ACTION_POLICY_TOOLS } from "./actions.js";
 
 export * from "./define.js";
 export * from "./provisioning.js";
@@ -79,6 +81,7 @@ export * from "./orgs.js";
 export * from "./studio.js";
 export * from "./shopify.js";
 export * from "./bots.js";
+export * from "./actions.js";
 export {
   findSite,
   hostOf,
@@ -117,6 +120,8 @@ export const TOOLS: readonly ToolDef[] = [
   bindMcpAction,
   ...CONNECTION_TOOLS,
   onPageAgent,
+  agentAccess,
+  ...ACTION_POLICY_TOOLS,
   aioFiles,
   listInApp,
   ...AGENT_TOOLS,

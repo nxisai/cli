@@ -9,6 +9,54 @@ published under the `beta` dist-tag; a plain version, under `latest`.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-18
+
+Decide which agents can act on your site and how, and see what they did: `nxis actions policy`
+sets each action's rules, `nxis actions agents` allows or blocks agents and chooses what happens
+when a signed identity doesn't check out, and `nxis actions log` shows every attempt. Connect
+Zapier and any MCP server with `nxis connections create --kind zapier|mcp-server`, point actions
+at their tools, and move servers set up inside an action into Connections. All of it is also in
+`nxis mcp serve`. Nothing changes for existing commands.
+
+### Added
+
+- **Zapier and MCP server connections.** `nxis connections create --kind mcp-server --url <url>` adds
+  any MCP server, yours or another company's, signed in with OAuth 2.1 (the default: approve access on
+  the server's own sign-in page) or a token read with `--token-file`, `--token-stdin` or a prompt that
+  doesn't show it. `nxis connections create --kind zapier` adds your Zapier actions; the Zapier MCP
+  address holds a secret, so it is read with `--address-file`, `--address-stdin` or a prompt, and only
+  its host is ever shown. A credential is never a flag value and is in no output, error or `--verbose`
+  trace. Both list what the connection can run, as `nxis connections test` does: an MCP server's
+  tools, or the Zapier actions you turned on in Zapier, each by its key (`app:action`) and marked read
+  or write. `nxis connections reconnect` signs one in again. `nxis actions bind <action> --connection
+  <name> --tool <tool> [--check-tool <tool>] [--arg key=value]` points an action at one with the tool
+  it runs (for Zapier, an action's key; a read action to check first): one connection can serve
+  several actions. MCP tools: `nxis_create_connection` (kinds `zapier`, `mcp_server`, with
+  `credential_file`), `nxis_bind_connection` (`tool`, `check_tool`, `arguments`),
+  `nxis_reconnect_connection`, and `nxis_gateway_connections` and `nxis_gateway_connection` from the
+  provisioning endpoint.
+- **`nxis connections in-actions`** and **`nxis connections move <gateway|action> [--name <name>]`**:
+  servers set up inside an action before Connections could hold them, and moving one into
+  Connections with its address and sign-in as they are, switching every action that used it, all or
+  nothing. Servers you don't move keep working as before.
+- **`nxis actions agents signatures [track|enforce] [--json]`**: what your site does with a request
+  whose signed agent identity (a Web Bot Auth signature) doesn't check out. `track`, the default,
+  serves it as an anonymous visitor and records it; `enforce` turns it away. Agents that don't sign
+  are always served. With no value it shows the setting. Another value exits 1
+  (`invalid_signatures`). Also the MCP tool `nxis_agent_access` in `nxis mcp serve`.
+- **`nxis actions policy [--json]`** and **`nxis actions policy set <action> [--risk low|medium|high]
+  [--agents any|allowed] [--proof none|email|signin|key] [--confirm never|outside-permission|always]
+  [--fields name,email,phone] [--max-per-day <n>] [--reset]`**: the rules agents follow for each
+  action on your site, with one person's daily cap (20, 10 or 3 by risk), and changing one. A change
+  that lets more through asks first (`--yes`). MCP tools `nxis_action_policy` and
+  `nxis_set_action_policy`.
+- **`nxis actions agents [--json]`** and **`nxis actions agents allow|block|forget <url|host>`**:
+  the agents you allowed or blocked, with their level and their invalid signatures in the last 7
+  days, and changing one. Allowing, and forgetting a blocked agent, ask first. The MCP tool
+  `nxis_agent_access` lists, allows, blocks and forgets too.
+- **`nxis actions log [--since 7d] [--agent <host>] [--outcome …] [--signature …] [--json]`**: each
+  agent's attempt to act on your site. MCP tool `nxis_action_log`.
+
 ## [0.6.0] - 2026-12-17
 
 Find out whether NxisAI's tools can reach your site, and what to allow on Cloudflare when they

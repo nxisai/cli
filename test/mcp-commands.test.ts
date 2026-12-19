@@ -4,7 +4,7 @@
  */
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { cmdActionsBind, cmdActionsSwitch } from "../src/commands/actions.js";
+import { cmdActionsBind, cmdActionsSignatures, cmdActionsSwitch } from "../src/commands/actions.js";
 import { cmdMcpPublic, cmdMcpSettings, parseSets, parseSettingValue } from "../src/commands/mcp-site.js";
 import { cmdQuery, cmdTypes, parseFilter } from "../src/commands/reads.js";
 import { CliError, ExitCode } from "../src/errors.js";
@@ -654,5 +654,95 @@ describe("query", () => {
     expect(parseFilter("a=contains:42")).toEqual({ path: "a", operator: "CONTAINS", value: "42" });
     expect(parseFilter("startDate=gt:2026-01-01")).toEqual({ path: "startDate", operator: "GREATER_THAN", value: "2026-01-01" });
     expect(parseFilter("url=eq:https://example.com/a:b")).toEqual({ path: "url", operator: "EQUALS", value: "https://example.com/a:b" });
+  });
+});
+
+describe("actions agents signatures", () => {
+  /** The site's setting as the server holds it; null for a site with no MCP settings. */
+  let held: string | null;
+  /** Whether the server turns requests away for enforce today. */
+  let refusing: boolean;
+  beforeEach(() => {
+    held = "track";
+    refusing = true;
+    fake.responses["nxis_agent_access"] = (a) => {
+      const wanted = a["signatures"] as string | undefined;
+      if (wanted) held = wanted;
+      const value = held ?? "track";
+      return {
+        signatures: value,
+        configured: held !== null,
+        refusing: value === "enforce" && refusing,
+        means: value === "enforce" ? "Turned away." : "Served as an anonymous visitor and recorded.",
+      };
+    };
+  });
+
+  it("with no value, reads the setting and sends no signatures", async () => {
+    const { ctx, out } = capture();
+    await cmdActionsSignatures(ctx);
+    expect(toolCalls()).toEqual([{ endpoint: "provisioning", tool: "nxis_agent_access", args: { site: "site-1" }, key: KEY }]);
+    expect(out.json).toEqual({
+      ok: true,
+      site: "site-1",
+      signatures: "track",
+      changed: false,
+      configured: true,
+      refusing: false,
+      means: "Served as an anonymous visitor and recorded.",
+    });
+    expect(out.text).toContain("Signatures for site-1: track");
+    expect(out.text).toContain("nxis actions agents signatures track|enforce");
+  });
+
+  it("enforce sets it, in any case", async () => {
+    const { ctx, out } = capture();
+    await cmdActionsSignatures(ctx, " Enforce ");
+    expect(toolCalls()[0]?.args).toEqual({ signatures: "enforce", site: "site-1" });
+    expect(out.json).toMatchObject({ ok: true, signatures: "enforce", changed: true, refusing: true });
+    expect(out.text).toContain("Signatures are enforce for site-1");
+  });
+
+  it("enforce before refusals are turned on says it is not refusing yet", async () => {
+    refusing = false;
+    const { ctx, out } = capture();
+    await cmdActionsSignatures(ctx, "enforce");
+    expect(out.json).toMatchObject({ signatures: "enforce", refusing: false });
+  });
+
+  it("track sets it back", async () => {
+    held = "enforce";
+    const { ctx, out } = capture();
+    await cmdActionsSignatures(ctx, "track");
+    expect(toolCalls()[0]?.args).toEqual({ signatures: "track", site: "site-1" });
+    expect(out.json).toMatchObject({ signatures: "track", refusing: false });
+  });
+
+  it("a site with no settings reads the default", async () => {
+    held = null;
+    const { ctx, out } = capture();
+    await cmdActionsSignatures(ctx);
+    expect(out.json).toMatchObject({ signatures: "track", configured: false });
+    expect(out.text).toContain("the default");
+  });
+
+  it("refuses another value with invalid_signatures (exit 1), and sends nothing", async () => {
+    const { ctx } = capture();
+    const err = await caught(() => cmdActionsSignatures(ctx, "verified-only"));
+    expect(err.reason).toBe("invalid_signatures");
+    expect(err.exitCode).toBe(ExitCode.ERROR);
+    expect(err.details).toMatchObject({ field: "signatures", allowed: ["track", "enforce"] });
+    expect(toolCalls()).toEqual([]);
+  });
+
+  it("reads under --dry-run, and withholds a change", async () => {
+    setTrace({ verbose: false, dryRun: true });
+    const { ctx, out } = capture();
+    await cmdActionsSignatures(ctx);
+    expect(out.json).toMatchObject({ ok: true, signatures: "track" });
+    const err = await caught(() => cmdActionsSignatures(ctx, "enforce"));
+    expect(err.reason).toBe("dry_run");
+    expect(err.exitCode).toBe(ExitCode.OK);
+    expect(held).toBe("track");
   });
 });

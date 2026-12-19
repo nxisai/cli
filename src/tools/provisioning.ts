@@ -449,6 +449,74 @@ export const onPageAgent = defineTool<OnPageAgentResult>()({
   hints: { destructive: true, idempotent: true, openWorld: false },
 });
 
+/** The values `nxis_agent_access` takes for `signatures`. */
+export const SIGNATURE_CHOICES = ["track", "enforce"] as const;
+
+/** The values `nxis_agent_access` takes for `access`: `forget` removes the agent's entry. */
+export const ACCESS_CHOICES = ["allow", "block", "forget"] as const;
+
+/** An agent on the site's list, as `nxis_agent_access` reports it. */
+export interface AgentAccessEntry extends Open {
+  /** As stored: a host such as `claude.ai`, or a client's https URL. */
+  agent?: string;
+  access?: "allow" | "block" | string;
+  updated_at?: string | null;
+  host?: string;
+  /** The level it was last seen at in 30 days: anonymous, named, key-proven or allowed. Null when not seen. */
+  level?: string | null;
+  last_seen_at?: string | null;
+  /** Requests in the last 7 days whose signature claimed this agent and didn't check out. */
+  invalid_signatures_7d?: number;
+}
+
+/** `nxis_agent_access`. */
+export interface AgentAccessResult extends Open {
+  /** What a request whose signed agent identity doesn't check out gets: `track` (the default) or `enforce`. */
+  signatures?: (typeof SIGNATURE_CHOICES)[number];
+  /** False on a site whose MCP server was never set up: `signatures` is the default, and nothing exists yet. */
+  configured?: boolean;
+  /** Whether such a request is turned away today: `enforce`, and NxisAI has turned refusals on. */
+  refusing?: boolean;
+  /** The setting in a sentence, for a person. */
+  means?: string;
+  /** The agents the owner allowed or blocked. */
+  agents?: AgentAccessEntry[];
+  /** Requests in the last 7 days whose signature didn't check out, by the agent they claimed to be. */
+  invalid_signatures?: { since?: string; total?: number; claimed?: { agent?: string; count?: number; turned_away?: boolean }[] };
+  /** One sentence per claimed agent, for the owner: a possible impersonation. */
+  warnings?: string[];
+  level_window_days?: number;
+  /** After allow, block or forget: the entry, what it is now, and what it was (null: not on the list). */
+  changed?: { agent?: string; access?: string; before?: string | null };
+}
+
+export const agentAccess = defineTool<AgentAccessResult>()({
+  name: "nxis_agent_access",
+  description:
+    "List, allow or block the agents that act on the site, and read or set what the site does with a request whose " +
+    "signed agent identity doesn't check out. With no agent, access or signatures it only reads: the agents the " +
+    "owner allowed or blocked, each with the level it was last seen at (anonymous, named, key-proven or allowed) and " +
+    "its requests in the last 7 days whose signature didn't check out, and the agents such requests claimed to be. " +
+    "agent (a host such as claude.ai, or a client's https URL) with access allow, block or forget changes one entry; " +
+    "forget removes it, so the agent is treated like any other. signatures \"track\" (the default) serves a request " +
+    "whose signature doesn't check out as an anonymous visitor and records it; \"enforce\" turns it away. Agents " +
+    "that don't sign, and agents whose signing keys can't be reached, are always served either way.",
+  input: z.strictObject({
+    site,
+    agent: z
+      .string()
+      .describe("An agent's host, such as claude.ai, or its client's https URL. Goes with access.")
+      .optional(),
+    access: z.enum(ACCESS_CHOICES).describe("allow, block, or forget (remove the entry). Goes with agent.").optional(),
+    signatures: z.enum(SIGNATURE_CHOICES).describe("track or enforce. Omit to read.").optional(),
+  }),
+  surface: "provisioning",
+  takesSite: true,
+  // Without agent, access or signatures it only reads, so it still runs under --dry-run.
+  readOnly: (input) => input.signatures === undefined && input.agent === undefined && input.access === undefined,
+  hints: { destructive: false, idempotent: true, openWorld: false },
+});
+
 /** Where one action's submissions go. Secrets are never included; a webhook's is previewed. */
 export interface ActionRoute extends Open {
   route?: "browser" | "webhook" | "gateway" | "ucp" | "unset";

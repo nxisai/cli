@@ -29,6 +29,11 @@
  *   is changed unasked.
  * - `nxis_disable_agent`, `nxis_resume_agents` and `nxis_agents_brand`: what visitors meet changes.
  *   A pause (`nxis_pause_agents`) is never asked about: it is the safe direction.
+ * - `nxis_set_action_policy` saving a rule that lets more through than the one it replaces (a lower
+ *   risk, any agent, a weaker proof, fewer confirmations, more personal details, a higher daily
+ *   cap). It is previewed first; a change that only tightens isn't asked about.
+ * - `nxis_agent_access` allowing an agent, or forgetting one that is blocked (which lifts the
+ *   block). Blocking isn't asked about: it is the safe direction.
  * - `nxis_connect_discord_handoff` on a server already connected, `nxis_test_discord_handoff` and
  *   `nxis_disconnect_discord_handoff`: where visitors are handed, a message the team sees, or the
  *   handoff stopping. Connecting a server isn't asked about: the user adds the bot on Discord's
@@ -48,7 +53,8 @@ import { needsUser } from "../errors.js";
 import { plainText } from "../output.js";
 import { isDryRun } from "../trace.js";
 import type { ToolCaller, ToolDef } from "../tools/define.js";
-import { bulkAutofill, publishEntities, type SiteSummary } from "../tools/provisioning.js";
+import { agentAccess, bulkAutofill, publishEntities, type SiteSummary } from "../tools/provisioning.js";
+import { setActionPolicy } from "../tools/actions.js";
 import { findSite, hostOf } from "../tools/sites.js";
 import { estimateMilli, planLines, planShape, type Existing } from "./autofill.js";
 import { noGuide, refused, type Guide } from "../guide.js";
@@ -69,6 +75,9 @@ export type RiskKind =
   | "connection_delete"
   | "connection_route"
   | "org_create"
+  | "policy_loosen"
+  | "access_allow"
+  | "access_forget"
   | AgentRiskKind
   | DiscordRiskKind;
 
@@ -108,6 +117,11 @@ export function riskOf(tool: Pick<ToolDef, "name">, args: Record<string, unknown
       return "connection_route";
     case "nxis_create_org":
       return "org_create";
+    case "nxis_set_action_policy":
+      // A preview saves nothing. Whether a save lets more through is read before asking (see preparePolicyCall).
+      return args["mode"] === "preview" ? null : "policy_loosen";
+    case "nxis_agent_access":
+      return args["access"] === "allow" ? "access_allow" : args["access"] === "forget" ? "access_forget" : null;
     case "nxis_enable_agent":
       return "agent_enable";
     case "nxis_configure_agent":
@@ -141,6 +155,9 @@ const TERMINAL_COMMAND: Record<RiskKind, string> = {
   connection_delete: "nxis connections delete",
   connection_route: "nxis actions bind",
   org_create: "nxis orgs create",
+  policy_loosen: "nxis actions policy set",
+  access_allow: "nxis actions agents allow",
+  access_forget: "nxis actions agents forget",
   agent_enable: "nxis agents enable",
   agent_configure: "nxis agents configure",
   agent_disable: "nxis agents disable",
@@ -266,6 +283,12 @@ export async function describeRisk(
           `with what they enter, will be posted there. Accept only if ${target} is yours or one you trust.`,
         details: { ...base, webhook_host: target },
       };
+    }
+    case "policy_loosen":
+    case "access_allow":
+    case "access_forget": {
+      const prep = await preparePolicyCall(ctx, kind, args, provisioning);
+      return { kind, message: prep.message(host), details: { ...base, ...prep.details } };
     }
     case "app_listing":
       return {
@@ -530,6 +553,8 @@ export async function confirmRisky(
     discordPrep = await prepareDiscordCall(ctx, kind, args);
     if (discordPrep.skip) return { asked: false, args };
   }
+  // A rule change or an agents list change: asked about only when it lets more through.
+  if (isPolicyRisk(kind) && (await preparePolicyCall(ctx, kind, args, provisioning)).skip) return { asked: false, args };
   if (!ask && opts.allowUnconfirmed) return { asked: false, args };
 
   const c = await describeRisk(ctx, kind, args, provisioning, plan, agentPrep, discordPrep);
@@ -581,4 +606,70 @@ export function refuseWrite(tool: Pick<ToolDef, "name">): never {
     "read_only_server",
     { tool: tool.name },
   );
+}
+
+/** @returns True for the agent action rule and agents list calls. */
+function isPolicyRisk(kind: RiskKind): kind is "policy_loosen" | "access_allow" | "access_forget" {
+  return kind === "policy_loosen" || kind === "access_allow" || kind === "access_forget";
+}
+
+/** What a rule or agents list change would do, read before asking. */
+interface PolicyPrep {
+  /** Nothing loosens: a rule that only tightens, or forgetting an agent that isn't blocked. */
+  skip: boolean;
+  message(host: string): string;
+  details: Record<string, unknown>;
+}
+
+/**
+ * Reads what a rule or agents list change would do: the rule's preview (a read), or the agents
+ * list for `forget`.
+ */
+async function preparePolicyCall(
+  ctx: Ctx,
+  kind: "policy_loosen" | "access_allow" | "access_forget",
+  args: Record<string, unknown>,
+  provisioning: ToolCaller,
+): Promise<PolicyPrep> {
+  const agent = clean(String(args["agent"] ?? "")).slice(0, 300);
+  if (kind === "access_allow") {
+    return {
+      skip: false,
+      message: (host) =>
+        `Allow the agent ${agent} on ${host}? It can then take actions that only allowed agents can, within each action's rule.`,
+      details: { agent, access: "allow" },
+    };
+  }
+  if (kind === "access_forget") {
+    const list = (await agentAccess.run(ctx, { site: args["site"] as string | undefined }, { provisioning })).data?.agents ?? [];
+    const entry = list.find((a) => (a.agent ?? "").toLowerCase() === agent.toLowerCase());
+    return {
+      skip: entry?.access !== "block",
+      message: (host) => `Lift the block on the agent ${agent} on ${host}? It then follows the rules like any other agent.`,
+      details: { agent, access: "forget", was: entry?.access ?? null },
+    };
+  }
+  const { mode: _mode, ...rest } = args;
+  const preview = (await setActionPolicy.run(ctx, { ...rest, mode: "preview" } as never, { provisioning })).data;
+  const change = preview?.change;
+  const loosened = change?.loosened ?? [];
+  const before = change?.before ?? {};
+  const after = change?.after ?? {};
+  const words: Record<string, string> = {
+    risk: `risk ${before.risk} to ${after.risk}`,
+    agents: "any agent can act, not only allowed ones",
+    proof: `proof ${before.proof} to ${after.proof}`,
+    confirm: `a person confirms ${before.confirm} to ${after.confirm}`,
+    fields: `sends ${(after.fields ?? []).join(", ")}`,
+    max_per_day: `daily cap ${before.max_per_day ?? "none"} to ${after.max_per_day ?? "none"}`,
+    enabled: "agents can take it again",
+  };
+  const action = clean(String(change?.action ?? args["action"] ?? ""));
+  return {
+    skip: loosened.length === 0,
+    message: (host) =>
+      `Change the rule for ${action} on ${host} so agents can do more? ${loosened.map((f) => clean(words[f] ?? f)).join("; ")}. ` +
+      clean(change?.means ?? ""),
+    details: { action, loosened, change: change ?? null },
+  };
 }

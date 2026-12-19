@@ -18,8 +18,9 @@ import { cmdSubscribe } from "./commands/subscribe.js";
 import { cmdCredits, cmdCreditsBuy, cmdCreditsPacks } from "./commands/credits.js";
 import { cmdMcpInstall, serveFlagsFrom } from "./commands/mcp.js";
 import { mcpSiteCommand } from "./commands/mcp-site.js";
-import { cmdActionsBind, cmdActionsSwitch } from "./commands/actions.js";
-import { runConnections, supportsCheckFlag } from "./commands/connections.js";
+import { cmdActionsBind, cmdActionsSignatures, cmdActionsSwitch } from "./commands/actions.js";
+import { cmdActionsAgentAccess, cmdActionsAgents, cmdActionsLog, cmdActionsPolicy, cmdActionsPolicySet } from "./commands/action-policy.js";
+import { gatewayBindFlags, runConnections, supportsCheckFlag } from "./commands/connections.js";
 import { cmdDiscoveryFiles } from "./commands/discovery.js";
 import { cmdBotsAllowlist, cmdBotsCheck } from "./commands/bots.js";
 import { cmdQuery, cmdTypes } from "./commands/reads.js";
@@ -230,13 +231,48 @@ export async function main(argv: string[], retried = false): Promise<number> {
           await cmdActionsSwitch(ctx, sub === "on");
           break;
         }
+        if (sub === "agents") {
+          if (third === undefined) {
+            await cmdActionsAgents(ctx);
+            break;
+          }
+          if (third === "allow" || third === "block" || third === "forget") {
+            await cmdActionsAgentAccess(ctx, { access: third, ...(positional[3] ? { agent: positional[3] } : {}), yes: bool(flags, "yes") });
+            break;
+          }
+          if (third !== "signatures") {
+            throw new CliError(
+              "Try `nxis actions agents`, `nxis actions agents allow|block|forget <url|host>` or `nxis actions agents signatures [track|enforce]`.",
+              { reason: "unknown_command" },
+            );
+          }
+          await cmdActionsSignatures(ctx, positional[3]);
+          break;
+        }
+        if (sub === "policy") {
+          if (third === undefined) {
+            await cmdActionsPolicy(ctx);
+            break;
+          }
+          if (third !== "set") {
+            throw new CliError("Try `nxis actions policy` or `nxis actions policy set <action> --risk low|medium|high …`.", {
+              reason: "unknown_command",
+            });
+          }
+          await cmdActionsPolicySet(ctx, { ...(positional[3] ? { action: positional[3] } : {}), flags, yes: bool(flags, "yes") });
+          break;
+        }
+        if (sub === "log") {
+          await cmdActionsLog(ctx, flags);
+          break;
+        }
         if (sub === "route") {
           const { cmdActionsRoute } = await import("./commands/calendly.js");
           await cmdActionsRoute(ctx, third, positional[3]);
           break;
         }
         if (sub !== "bind") {
-          throw new CliError("Try `nxis actions bind <action|booking|default> …`, `nxis actions route status|test|disconnect`, or `nxis actions on|off`.", {
+          throw new CliError("Try `nxis actions bind <action|booking|default> …`, `nxis actions route status|test|disconnect`, `nxis actions on|off`, `nxis actions policy`, `nxis actions agents` or `nxis actions log`.", {
             reason: "unknown_command",
           });
         }
@@ -256,6 +292,7 @@ export async function main(argv: string[], retried = false): Promise<number> {
             selfPage: bool(flags, "self-page"),
             ...(supportsCheck !== undefined ? { supportsCheck } : {}),
             ...(str(flags, "availability-url") !== undefined ? { availabilityUrl: str(flags, "availability-url") as string } : {}),
+            ...gatewayBindFlags(flags),
           });
         }
         break;

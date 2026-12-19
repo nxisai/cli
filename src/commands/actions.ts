@@ -16,13 +16,16 @@
  *
  * `on` and `off` send `enabled` and no route, which switches actions alone: every route, override
  * and connection is kept.
+ *
+ * `nxis actions agents signatures [track|enforce]` reads or sets what a request gets when its signed
+ * agent identity doesn't check out.
  */
 
 import type { Ctx } from "../context.js";
 import { requireSite } from "../context.js";
 import { CliError, failed, needsUser } from "../errors.js";
 import { bold, dim, plainText } from "../output.js";
-import { ACTION_NAMES, bindMcpAction, type ActionRoute } from "../tools/index.js";
+import { ACTION_NAMES, SIGNATURE_CHOICES, agentAccess, bindMcpAction, type ActionRoute } from "../tools/index.js";
 import { BIND_TARGETS, cmdBindConnection, isBindTarget } from "./connections.js";
 
 /** Arguments for `nxis actions bind`. */
@@ -44,6 +47,10 @@ export interface ActionsBindArgs {
   supportsCheck?: boolean;
   /** Booking only: a separate free-times address on the connection's host. Empty clears it. */
   availabilityUrl?: string;
+  /** A Zapier or MCP server connection: the tool the action runs, the check tool, fixed arguments. */
+  tool?: string;
+  checkTool?: string;
+  args?: string[];
 }
 
 /** @returns The route for the one destination flag given. */
@@ -162,8 +169,14 @@ export async function cmdActionsBind(ctx: Ctx, args: ActionsBindArgs): Promise<v
       ...(route === "connection" ? { connection: args.connection ?? "" } : { webhook: args.webhook ?? "" }),
       ...(args.supportsCheck !== undefined ? { supportsCheck: args.supportsCheck } : {}),
       ...(args.availabilityUrl !== undefined ? { availabilityUrl: args.availabilityUrl } : {}),
+      ...(args.tool !== undefined ? { tool: args.tool } : {}),
+      ...(args.checkTool !== undefined ? { checkTool: args.checkTool } : {}),
+      ...(args.args !== undefined ? { args: args.args } : {}),
     });
     return;
+  }
+  if (args.tool !== undefined || args.checkTool !== undefined || args.args !== undefined) {
+    throw failed("--tool, --check-tool and --arg go with --connection <Zapier or MCP server connection>.", "invalid_input", { field: "tool" });
   }
   if (bookingOptions) {
     throw failed("--supports-check and --availability-url go with --connection or --webhook.", "invalid_input", {
@@ -275,5 +288,52 @@ export async function cmdActionsSwitch(ctx: Ctx, on: boolean): Promise<void> {
     return [head, ...(!on && payload.configured ? [dim("`nxis actions on` turns them back on, with the same routes.")] : [])].join(
       "\n",
     );
+  });
+}
+
+/**
+ * Runs `nxis actions agents signatures [track|enforce]`: what the site does with a request whose
+ * signed agent identity (a Web Bot Auth signature) doesn't check out.
+ *
+ * @remarks
+ * `track`, the default, serves it as an anonymous visitor and records it; `enforce` turns it away.
+ * Agents that don't sign, and agents whose signing keys can't be reached, are served either way.
+ * With no value it reads the setting and changes nothing, creating nothing on a site with no MCP
+ * settings. `refusing` says whether `enforce` turns requests away today: until NxisAI turns
+ * refusals on, it only records what it would turn away.
+ *
+ * @throws CliError `invalid_signatures` (exit 1) for a value other than `track` or `enforce`;
+ * `dry_run` (exit 0) under `--dry-run`; and whatever else the tool call throws.
+ */
+export async function cmdActionsSignatures(ctx: Ctx, value?: string): Promise<void> {
+  const wanted = value?.trim().toLowerCase();
+  if (wanted !== undefined && wanted !== "" && !(SIGNATURE_CHOICES as readonly string[]).includes(wanted)) {
+    throw failed(`\`${plainText(value ?? "")}\` is not a choice. Use track or enforce.`, "invalid_signatures", {
+      field: "signatures",
+      allowed: [...SIGNATURE_CHOICES],
+    });
+  }
+  const site = requireSite(ctx);
+  const input: Parameters<typeof agentAccess.run>[1] = {};
+  if (wanted) input.signatures = wanted as (typeof SIGNATURE_CHOICES)[number];
+  const { data } = await agentAccess.run(ctx, input);
+
+  const signatures = data?.signatures === "enforce" ? "enforce" : "track";
+  const payload = {
+    ok: true,
+    site,
+    signatures,
+    changed: wanted ? true : false,
+    configured: data?.configured !== false,
+    refusing: data?.refusing === true,
+    means: data?.means ?? null,
+  };
+  ctx.io.emit(payload, () => {
+    const head = wanted
+      ? `Signatures are ${bold(signatures)} for ${site}.`
+      : `Signatures for ${site}: ${bold(signatures)}${payload.configured ? "" : " (the default; the site has no MCP settings yet)"}.`;
+    const lines = [head, ...(data?.means ? [dim(plainText(data.means))] : [])];
+    if (!wanted) lines.push(dim("`nxis actions agents signatures track|enforce` changes it."));
+    return lines.join("\n");
   });
 }

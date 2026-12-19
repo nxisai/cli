@@ -8,6 +8,7 @@
  */
 
 import { createInterface } from "node:readline/promises";
+import { Writable } from "node:stream";
 import { needsUser } from "./errors.js";
 
 /** How a command asks. Replaced in tests. */
@@ -18,6 +19,8 @@ export interface Asker {
   confirm(question: string): Promise<boolean>;
   /** @returns The answer to an open question, trimmed; "" for none. Askers that only confirm leave it out. */
   ask?(question: string): Promise<string>;
+  /** @returns A secret, typed or pasted without being shown; "" for none. Askers that can't hide input leave it out. */
+  secret?(question: string): Promise<string>;
 }
 
 /** @returns True when the answer is an explicit yes. Anything else, including nothing, is no. */
@@ -36,19 +39,31 @@ export const terminalAsker: Asker = {
   async ask(question) {
     return (await readLine(`${question} `)).trim();
   },
+  async secret(question) {
+    return (await readLine(`${question} `, true)).trim();
+  },
 };
 
-/** Reads one line from stdin, the question on stderr. */
-async function readLine(prompt: string): Promise<string> {
-  const rl = createInterface({ input: process.stdin, output: process.stderr });
+/** Writes nothing: what is typed for a secret is not echoed. */
+const silent = new Writable({
+  write(_chunk, _encoding, done) {
+    done();
+  },
+});
+
+/** Reads one line from stdin, the question on stderr; with `hidden`, what is typed isn't shown. */
+async function readLine(prompt: string, hidden = false): Promise<string> {
+  if (hidden) process.stderr.write(prompt);
+  const rl = createInterface({ input: process.stdin, output: hidden ? silent : process.stderr, terminal: true });
   try {
     // stdin closing before an answer (Ctrl-D) is no answer, not a hang.
     return await new Promise<string>((resolve) => {
       rl.once("close", () => resolve(""));
-      rl.question(prompt).then(resolve, () => resolve(""));
+      rl.question(hidden ? "" : prompt).then(resolve, () => resolve(""));
     });
   } finally {
     rl.close();
+    if (hidden) process.stderr.write("\n");
   }
 }
 

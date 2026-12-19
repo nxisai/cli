@@ -354,3 +354,84 @@ describe("--read-only", () => {
     expect(called("nxis_verify_site")).toEqual([]);
   });
 });
+
+describe("agent action rules and the agents list", () => {
+  beforeEach(() => {
+    fake.responses["nxis_set_action_policy"] = (a) => ({
+      mode: a["mode"] ?? "save",
+      saved: a["mode"] !== "preview",
+      change: {
+        action: a["action"],
+        before: { risk: "medium", proof: "signin", max_per_day: 10 },
+        after: { risk: "medium", proof: "signin", max_per_day: (a["max_per_day"] as number | undefined) ?? 10 },
+        loosened: ((a["max_per_day"] as number | undefined) ?? 0) > 10 ? ["max_per_day"] : [],
+        means: "At most 50 a day for one person.",
+      },
+    });
+    fake.responses["nxis_agent_access"] = (a) => ({
+      signatures: "track",
+      agents: [{ agent: "shopbot.example", access: "block" }],
+      ...(a["agent"] ? { changed: { agent: a["agent"], access: a["access"] } } : {}),
+    });
+  });
+
+  it("a rule that lets more through is asked about, naming what it loosens, then saved", async () => {
+    const s = await connect(yes);
+    try {
+      const result = await s.call("nxis_set_action_policy", { action: "schedule", max_per_day: 50 });
+      expect(result.isError).toBeFalsy();
+    } finally {
+      await s.close();
+    }
+    expect(s.asked).toHaveLength(1);
+    expect(s.asked[0]?.message).toContain("Change the rule for schedule on example.com so agents can do more? daily cap 10 to 50.");
+    // Previewed (a read), then sent as the agent called it, which saves.
+    const modes = called("nxis_set_action_policy").map((c) => c.args["mode"]);
+    expect(modes.slice(0, -1).every((m) => m === "preview")).toBe(true);
+    expect(modes.at(-1)).toBeUndefined();
+  });
+
+  it("a rule that only tightens, or a preview, isn't asked about", async () => {
+    const s = await connect(yes);
+    try {
+      await s.call("nxis_set_action_policy", { action: "schedule", max_per_day: 3 });
+      await s.call("nxis_set_action_policy", { action: "schedule", max_per_day: 50, mode: "preview" });
+    } finally {
+      await s.close();
+    }
+    expect(s.asked).toEqual([]);
+  });
+
+  it("a loosening rule is refused when the client can't ask, and nothing is saved", async () => {
+    const s = await connect(null);
+    try {
+      const result = await s.call("nxis_set_action_policy", { action: "schedule", max_per_day: 50 });
+      expect(body(result)).toMatchObject({ ok: false, reason: "confirmation_unavailable", terminal_command: "nxis actions policy set" });
+    } finally {
+      await s.close();
+    }
+    expect(called("nxis_set_action_policy").filter((c) => c.args["mode"] !== "preview")).toEqual([]);
+  });
+
+  it("allowing an agent is asked about; blocking isn't; forgetting asks only for a blocked agent", async () => {
+    const s = await connect({ action: "decline" });
+    try {
+      const allowed = await s.call("nxis_agent_access", { agent: "claude.ai", access: "allow" });
+      expect(body(allowed)).toMatchObject({ ok: false, reason: "declined_by_user" });
+      await s.call("nxis_agent_access", { agent: "evil.example", access: "block" });
+      await s.call("nxis_agent_access", { agent: "nobody.example", access: "forget" });
+      const forgot = await s.call("nxis_agent_access", { agent: "shopbot.example", access: "forget" });
+      expect(body(forgot)).toMatchObject({ ok: false, reason: "declined_by_user" });
+    } finally {
+      await s.close();
+    }
+    expect(s.asked.map((q) => q.message)).toEqual([
+      "Allow the agent claude.ai on example.com? It can then take actions that only allowed agents can, within each action's rule.",
+      "Lift the block on the agent shopbot.example on example.com? It then follows the rules like any other agent.",
+    ]);
+    expect(toolCalls().filter((c) => c.tool === "nxis_agent_access" && c.args["agent"]).map((c) => c.args["agent"])).toEqual([
+      "evil.example",
+      "nobody.example",
+    ]);
+  });
+});

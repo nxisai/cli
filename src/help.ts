@@ -87,6 +87,11 @@ Your site's MCP server, actions and discovery
                              agents check first (Booking's open times, Quote's service area).
                              --availability-url, Booking only: where free times are read (an
                              empty value clears it)
+  actions bind <action|default> --connection <name|id> --tool <tool> [--check-tool <tool>] [--arg key=value …]
+                             Point an action at a Zapier or MCP server connection, with the tool
+                             it runs there (for Zapier, a Zapier action's key, app:action, as
+                             connections test lists it). --check-tool checks availability first
+                             (for Zapier, a read action); --arg sets a fixed argument (MCP server only)
   actions bind booking --gateway calendly [--event-type <name|uri>] [--name <name>]
                              Book into a Calendly event type: approve access on Calendly in the
                              browser, choose the event type (or name it with --event-type), and
@@ -97,6 +102,30 @@ Your site's MCP server, actions and discovery
                              status; one availability check for tomorrow (never books); or
                              disconnect it, deleting the Calendly connection nothing else uses
   actions on|off             Turn the site's action tools on or off, keeping every route
+  actions policy             The rules agents follow for each action the site takes, and the
+                             default: risk, which agents, the proof, when a person confirms, the
+                             details sent, and one person's daily cap (20, 10 or 3 by risk)
+  actions policy set <action> [--risk low|medium|high] [--agents any|allowed]
+               [--proof none|email|signin|key] [--confirm never|outside-permission|always]
+               [--fields name,email,phone] [--max-per-day <n>] [--reset]
+                             Set one action's rule (quote, reserve … or default); what isn't
+                             given stays. A change that lets more through asks first (--yes).
+                             --reset goes back to the defaults for its risk
+  actions agents             Allowed and blocked agents, their level, and their invalid
+                             signatures in the last 7 days
+  actions agents allow|block|forget <url|host>
+                             Allow or block an agent (claude.ai, or a client's URL), or forget
+                             it. Allowing, and forgetting a blocked agent, ask first (--yes)
+  actions agents signatures [track|enforce]
+                             What a request whose signed agent identity doesn't check out gets:
+                             track (the default) serves it as an anonymous visitor and records
+                             it; enforce turns it away. Agents that don't sign are always served.
+                             No value: show the setting
+  actions log [--since 7d] [--agent <host>] [--outcome committed|refused|…]
+               [--signature verified|invalid|unchecked|none] [--limit <n>] [--page-token <token>]
+                             Each agent's attempt to act: the agent, the person, the permission,
+                             the outcome and the signature. --signature invalid: possible
+                             impersonation
   connections list           The site's connections: name, address, secret preview, who uses each
   connections create --name <name> --url <url> [--default] [--write-env <file> [--env-name <var>]]
                              A named address for agents and actions to send to; its signing
@@ -106,9 +135,27 @@ Your site's MCP server, actions and discovery
   connections create --calendly [--name <name>] [--event-type <name|uri>]
                              A Calendly connection: approve access on Calendly, then choose the
                              event type visitors book. It has no address or secret
+  connections create --kind mcp-server --url <url> [--name <name>] [--oauth | --token-file <file> | --token-stdin]
+                             Any MCP server, yours or another company's. Signs in with OAuth 2.1
+                             (approve access on the server's own page; the default) or a token,
+                             read from a file, stdin or a prompt, never a flag value. Lists the
+                             server's tools
+  connections create --kind zapier [--name <name>] [--address-file <file> | --address-stdin]
+                             Run your Zapier actions. Your Zapier MCP address holds a secret, so
+                             it is read from a file, stdin or a prompt, and only its host is shown
+  connections reconnect <name|id> [--oauth | --token-file <file> | --token-stdin | --address-file <file> | --address-stdin]
+               [--url <url>] [--name <name>]
+                             Sign a Zapier or MCP server connection in again; every action on it
+                             uses the new sign-in
+  connections in-actions     Servers set up inside an action, before Connections could hold
+                             them. They keep working as they are
+  connections move <gateway|action> [--name <name>]
+                             Move one into Connections with its address and sign-in as they are,
+                             and switch every action that used it. All or nothing
   connections route <booking|action|default> <name|id> [--supports-check[=false]] [--availability-url <url>]
                              Point a route at a connection: the Booking agent at a Calendly
-                             connection, say
+                             connection, say. For a Zapier or MCP server connection, --tool <tool>
+                             [--check-tool <tool>] [--arg key=value …], as with actions bind
   connections rotate <name|id> [--yes] [--write-env <file> [--env-name <var>]]
                              A new signing secret, shown once (or written with --write-env);
                              the old one stops working. Asks first
@@ -295,8 +342,8 @@ Options
                              a Shopify import (60), a Studio answer (3) or a test set's run (30)
   --yes                      Skip the confirmation (autofill submit, publish, shopify import start and
                              cancel, agents transcripts delete, agents dpa accept, agents handoff
-                             discord disconnect, studio run, studio set delete, studio save-draft),
-                             and ask nothing else: without it, a terminal offers
+                             discord disconnect, studio run, studio set delete, studio save-draft,
+                             actions policy set, actions agents allow|forget), and ask nothing else: without it, a terminal offers
                              to sign in, buy credits, pick the pages a batch covers, or accept the
                              agreement, when a command needs it
   --help                     This text

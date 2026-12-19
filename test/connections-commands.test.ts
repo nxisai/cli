@@ -670,6 +670,7 @@ describe("mcp serve: connection tools", () => {
       "nxis_create_connection",
       "nxis_bind_connection",
       "nxis_test_connection",
+      "nxis_reconnect_connection",
       "nxis_rotate_connection_secret",
       "nxis_delete_connection",
     ]);

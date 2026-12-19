@@ -84,6 +84,11 @@ export interface RequestOptions {
    */
   headers?: Record<string, string>;
   timeoutMs?: number;
+  /**
+   * The body as the `--verbose` trace and `--dry-run` show it, when it holds a credential the
+   * field names alone don't mark (a Zapier address). The request sends `body`.
+   */
+  traceBody?: unknown;
   /** Treated as success and returned as null rather than throwing. */
   allow404?: boolean;
   /**
@@ -331,6 +336,7 @@ const RETRY_AFTER = "__retry_after";
 /** One call of {@link request}, without the starting-up policy. */
 async function requestOnce<T>(url: string, opts: RequestOptions): Promise<T | null> {
   const { method = "GET", body, token, timeoutMs = 30_000, allow404 = false } = opts;
+  const shownBody = opts.traceBody !== undefined ? opts.traceBody : body;
 
   const headers: Record<string, string> = {
     ...opts.headers,
@@ -342,16 +348,16 @@ async function requestOnce<T>(url: string, opts: RequestOptions): Promise<T | nu
   // Only the write itself is withheld.
   const changesSomething = method !== "GET";
   if (isDryRun() && changesSomething) {
-    traceRequest({ method, url, headers, body }, "would send");
+    traceRequest({ method, url, headers, body: shownBody }, "would send");
     throw new CliError(`Dry run: would ${method} ${url}. Nothing was sent.`, {
       exitCode: ExitCode.OK,
       reason: "dry_run",
       // Redacted as the trace is: the result is printed, and a dry run must not print a secret it would have sent.
-      details: { dry_run: true, method, url, ...(body !== undefined ? { body: redactBody(body) } : {}) },
+      details: { dry_run: true, method, url, ...(shownBody !== undefined ? { body: redactBody(shownBody) } : {}) },
     });
   }
 
-  traceRequest({ method, url, headers, body });
+  traceRequest({ method, url, headers, body: shownBody });
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);

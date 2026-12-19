@@ -207,12 +207,34 @@ nxis actions bind booking --gateway calendly [--event-type <name|uri>] [--name <
 nxis actions route status|test|disconnect [booking]
                                  The Booking agent's Calendly route: status, a check, or disconnect
 nxis actions on|off              Turn the site's action tools on or off, keeping every route
+nxis actions policy              The rules agents follow for each action, and one person's daily cap
+nxis actions policy set <action> [--risk low|medium|high] [--agents any|allowed] [--proof none|email|signin|key]
+     [--confirm never|outside-permission|always] [--fields name,email,phone] [--max-per-day <n>] [--reset]
+                                 Set one action's rule; a change that lets more through asks first
+nxis actions agents              Allowed and blocked agents, their level, invalid signatures in 7 days
+nxis actions agents allow|block|forget <url|host>
+                                 Allow, block or forget an agent; allowing and unblocking ask first
+nxis actions agents signatures [track|enforce]
+                                 What a request whose signed agent identity doesn't check out gets
+nxis actions log [--since 7d] [--agent <host>] [--outcome …] [--signature verified|invalid|unchecked|none]
+                                 Each agent's attempt to act on the site, newest first
 nxis connections list            The site's connections: name, address, secret preview, who uses each
 nxis connections create --name <name> --url <url> [--default] [--write-env <file> [--env-name <var>]]
                                  A named address agents and actions send to; its secret is shown once,
                                  or written into an ignored env file with --write-env
 nxis connections create --calendly [--name <name>] [--event-type <name|uri>]
                                  A Calendly connection: an event type of your Calendly account
+nxis connections create --kind mcp-server --url <url> [--name <name>] [--oauth | --token-file <file> | --token-stdin]
+                                 Any MCP server, yours or another company's: signs in with OAuth 2.1
+                                 (the default) or a token from a file, stdin or a prompt
+nxis connections create --kind zapier [--name <name>] [--address-file <file> | --address-stdin]
+                                 Your Zapier actions; the Zapier MCP address is a secret, so it is
+                                 read from a file, stdin or a prompt
+nxis connections reconnect <name|id> [--oauth | --token-file <file> | --address-file <file> …]
+                                 Sign a Zapier or MCP server connection in again
+nxis connections in-actions      Servers set up inside an action, before Connections could hold them
+nxis connections move <gateway|action> [--name <name>]
+                                 Move one into Connections, and switch every action that used it
 nxis connections route <booking|action|default> <name|id>
                                  Point a route at a connection
 nxis connections rotate <name|id> [--yes] [--write-env <file> [--env-name <var>]]
@@ -319,6 +341,11 @@ settings as flags, checked against its setup the same way.
 | `--write-env <file>`, `--env-name <var>` | `connections create`, `connections rotate`: write the signing secret into that env file as `NXIS_ACTION_SECRET` (or `<var>`) instead of showing it; git must ignore the file, or it must be outside a repository |
 | `--action <type>` | `connections test`: the action the example arguments are for: `quote`, `booking`, `schedule`, `reserve`, `ask`, …, `default`, or an action type such as `QuoteAction`; left out, the connection's own route |
 | `--turn-on-checks` | `connections test`: when the receiver answers availability checks, turn check support on for every route on the connection that has it off |
+| `--kind zapier\|mcp-server` | `connections create`: a Zapier or MCP server connection instead of a website one |
+| `--oauth` | `connections create --kind mcp-server`, `connections reconnect`: sign in with OAuth 2.1 (the default when no token is given): approve access on the server's own sign-in page |
+| `--token-file <file>`, `--token-stdin` | `connections create --kind mcp-server`, `connections reconnect`: read the server's token from a file or stdin. Without either, a terminal asks for it without showing it. Never a flag value |
+| `--address-file <file>`, `--address-stdin` | `connections create --kind zapier`, `connections reconnect`: read your Zapier MCP address, which holds a secret, from a file or stdin. Only its host is ever shown |
+| `--tool <tool>`, `--check-tool <tool>`, `--arg key=value` | `actions bind`, `connections route` with a Zapier or MCP server connection: the tool the action runs there (for Zapier, the Zapier action's id), the tool that checks availability first, and fixed arguments (MCP server only; a JSON value is read as JSON) |
 | `--channel <name\|id>`, `--label <text>`, `--hours <spec>`, `--time-zone <zone>`, `--share-transcript`, `--no-share-transcript` | `agents handoff discord connect`: the channel handoffs open in, what visitors read, the team's hours, and whether the visitor's recent turns are posted |
 | `--no-wait` | `agents handoff discord connect`: print the install link and stop (exit 2) instead of waiting |
 | `--callback-url <url>` | `agents handoff discord connect`: finish connecting from the address of the page Discord opened after you added the bot, when that page didn't |
@@ -1260,6 +1287,19 @@ secret. Many routes can share one connection, so its address and secret are set 
   `used_by.action_types`).
 - **`nxis connections create --name <name> --url <url> [--default]`** adds one. `--default` makes it
   the site's default, which every action and agent without a connection of its own uses.
+- **`nxis connections create --kind mcp-server --url <url>`** adds any MCP server, yours or another
+  company's. It signs in with OAuth 2.1 (you approve access on the server's own sign-in page) unless a
+  token is given with `--token-file` or `--token-stdin`; at a terminal it asks for the token without
+  showing it. **`--kind zapier`** adds your Zapier actions: the Zapier MCP address holds a secret, so it
+  is read with `--address-file`, `--address-stdin` or a prompt, and only its host is ever shown. A
+  credential is never a flag value, and it is in no output, error or `--verbose` trace. Both list the
+  server's tools. Point actions at one with `nxis actions bind <action> --connection <name> --tool
+  <tool>`: each action runs its own tool, and one connection serves several.
+  `nxis connections reconnect <name>` signs one in again; every action on it follows.
+- **`nxis connections in-actions`** lists servers set up inside an action before Connections could
+  hold them; they keep working as they are. **`nxis connections move <gateway|action>`** moves one into
+  Connections with its address and sign-in as they are, and switches every action that used it, all or
+  nothing.
 - **`nxis connections rotate <name|id>`** issues a new secret. The old one stops working at once, for
   everything that uses the connection, so it asks first and names them; `--yes` skips the question
   once the user has agreed (without a terminal, it exits `2` with `confirmation_required` until then).
@@ -1369,6 +1409,57 @@ kept, so no new secret is issued. Asking for the state actions are already in ch
 `on` with no route bound exits `2` (`nothing_bound`) with what to bind first, such as
 `nxis actions bind default --self-page`. An unverified site exits `2` (`site_not_verified`), as
 `bind` does, and `--dry-run` withholds both.
+
+**`nxis actions agents signatures [track|enforce]`** says what the site does with a request whose
+signed agent identity doesn't check out: a [Web Bot Auth](https://datatracker.ietf.org/doc/draft-meunier-web-bot-auth-architecture/)
+signature that fails verification. `track`, the default for every site, serves it as an anonymous
+visitor and records it; `enforce` turns it away. Agents that don't sign, and agents whose signing
+keys can't be reached, are served either way. With no value it shows the setting and changes
+nothing, so it also runs under `--dry-run`; with one, `--dry-run` withholds the change. The `--json`
+answer has `site`, `signatures`, `changed`, `configured` (false on a site with no MCP settings,
+whose setting is the default), `refusing` (whether such a request is turned away today: `enforce`
+only records what it would turn away until NxisAI turns refusals on) and `means`. Another value
+exits `1` (`invalid_signatures`, with `allowed`). The MCP tool is `nxis_agent_access`.
+
+**`nxis actions policy`** lists the rules agents follow to act on the site: one row per action the
+site takes (`quote`, `reserve` …), then `default`, each with its risk (`low`, `medium`, `high`),
+which agents may act (`any`, or `allowed` for only the agents you allowed), the proof of the person
+(`none`, `email`, `signin`, `key`), when a person confirms (`never`, `outside-permission`,
+`always`), the personal details sent to the business, and one person's daily cap (20, 10 or 3 by
+risk unless you set your own). A `*` marks a rule you set. `--json` is the MCP tool
+`nxis_action_policy`'s answer: `actions`, `default` (each with `max_per_day`, `tier_max_per_day`
+and `set_by_owner`), `agents`, `signatures`, and `enforced` with `applies`, which say whether
+NxisAI applies the rules to agents' requests today.
+
+**`nxis actions policy set <action>`** changes one action's rule with any of `--risk`, `--agents`,
+`--proof`, `--confirm`, `--fields name,email,phone` and `--max-per-day <n>` (0 to 10000); what
+you don't give stays as it was. `--reset` removes your rule, back to the defaults for its risk.
+It previews the change first; a change that lets more through than today (a lower risk, any
+agent, a weaker proof, fewer confirmations, more personal details, a higher cap) asks on a
+terminal, and elsewhere stops with exit `2` (`confirmation_required`, with `loosened` and the
+change) until you run it again with `--yes`. A rule the server refuses, such as one for an action
+the site has no route for, exits `1` (`invalid_input`) with the server's words. `--dry-run` shows
+the preview and saves nothing. The MCP tool is `nxis_set_action_policy` (`mode: preview` or
+`save`).
+
+**`nxis actions agents`** lists the agents you allowed or blocked, each with the level it was last
+seen at in the last 30 days (`anonymous`, `named`, `key-proven`, `allowed`) and its requests in the
+last 7 days whose signature didn't check out, and a warning for each agent such requests claimed
+to be: "14 requests claimed to be chatgpt.com but didn't check out." **`nxis actions agents allow
+<url|host>`**, **`block`** and **`forget`** change one entry, by host (`claude.ai`) or a client's
+https URL. `allow` asks first, and so does `forget` on a blocked agent, since it lifts the block;
+`--yes` says you already agreed. The `--json` answer adds `changed` (`agent`, `access`, `before`).
+The MCP tool is `nxis_agent_access`.
+
+**`nxis actions log`** lists each agent's attempt to act on the site, newest first: the agent and
+its level, the person (an id for this business only), the permission or approval it ran under, the
+rule, the outcome and the signature check, plus one entry an hour per agent that a signature
+falsely claimed to be. `--since` takes `7d` (the default), `24h`, `30m`, `2w` or a date;
+`--agent <host>`, `--outcome <word>` and `--signature verified|invalid|unchecked|none` filter;
+`--limit <n>` (up to 500) and `--page-token` page through. The MCP tool is `nxis_action_log`.
+
+Changing these needs the organization's provisioning access, as every `nxis` write does: a caller
+the endpoint refuses exits `3` (`forbidden`).
 
 **`nxis discovery files`** prints the site's discovery documents (`llms.txt`, `agents.md`,
 `.well-known/ai-catalog.json`, `.well-known/mcp/catalog.json`) with their paths. `--write` merges

@@ -30,7 +30,7 @@ import {
   type RouteInput,
   type SiteRef,
 } from "../api/connections.js";
-import { bool, str, type Flags } from "../args.js";
+import { bool, list as listFlag, str, type Flags } from "../args.js";
 import type { Ctx } from "../context.js";
 import { checkEnvTarget, writeEnvSecret, type EnvTarget } from "../env-file.js";
 import { CliError, failed, needsUser } from "../errors.js";
@@ -38,6 +38,21 @@ import { bold, dim, plainText } from "../output.js";
 import { confirmOrStop, terminalAsker, type Asker } from "../prompt.js";
 import { ACTION_NAMES } from "../tools/provisioning.js";
 import { isDryRun } from "../trace.js";
+import {
+  bindGatewayOp,
+  createGatewayOp,
+  credentialFlags,
+  describeGateway,
+  gatewayJson,
+  gatewayProblemWords,
+  gatewayTestJson,
+  moveOp,
+  oldGatewaysOp,
+  oldLines,
+  readyLines,
+  reconnectOp,
+  toolLines,
+} from "./gateway-connections.js";
 import { target } from "./hosted-agents.js";
 
 /** What a connection route can be bound for: an action, `booking` (the Booking agent), or `default`. */
@@ -63,6 +78,7 @@ export function calendlyJson(c: Connection): Record<string, unknown> | null {
 
 /** What `--json` shows of a connection. Never the secret: only its first characters. */
 export function connectionJson(c: Connection): Record<string, unknown> {
+  if (c.kind === "zapier" || c.kind === "mcp_server") return gatewayJson(c);
   if (c.kind === "calendly") {
     return {
       id: c.id,
@@ -356,6 +372,12 @@ export interface BindArgs {
   supportsCheck?: boolean;
   /** Empty: none. */
   availabilityUrl?: string;
+  /** Zapier and MCP server connections: the tool the action runs (for Zapier, the Zapier action's id). */
+  tool?: string;
+  /** Zapier and MCP server connections: the tool that checks availability first. */
+  checkTool?: string;
+  /** MCP server connections: `key=value` fixed argument defaults for the tool. */
+  args?: string[];
 }
 
 /** @returns The route a target names. */
@@ -421,6 +443,17 @@ export async function bindOp(t: SiteRef, args: BindArgs): Promise<Record<string,
     }
   } else {
     connection = resolveConnection(list, args.connection, t.siteId);
+    if (connection.kind === "zapier" || connection.kind === "mcp_server") {
+      if (args.supportsCheck !== undefined || args.availabilityUrl !== undefined) {
+        throw failed("--supports-check and --availability-url go with a website connection; give a Zapier or MCP server connection --check-tool.", "invalid_input", {
+          field: args.supportsCheck !== undefined ? "supports_check" : "availability_url",
+        });
+      }
+      return bindGatewayOp(t, { action: args.action, connection, tool: args.tool, checkTool: args.checkTool, args: args.args });
+    }
+  }
+  if (args.tool !== undefined || args.checkTool !== undefined || (args.args?.length ?? 0) > 0) {
+    throw failed("--tool, --check-tool and --arg go with a Zapier or MCP server connection.", "invalid_input", { field: "tool" });
   }
 
   const route: RouteInput = { ...routeOf(args.action), connectionId: connection.id };
@@ -570,7 +603,13 @@ export async function testOp(
 ): Promise<Record<string, unknown>> {
   const actionType = testActionType(action);
   const c = resolveConnection(await listConnections(t), ref, t.siteId);
+  if ((c.kind === "zapier" || c.kind === "mcp_server") && (actionType || opts.turnOnChecks)) {
+    throw failed("--action and --turn-on-checks go with a website connection. Testing a Zapier or MCP server connection lists its tools.", "invalid_input", {
+      field: actionType ? "action" : "turn_on_checks",
+    });
+  }
   const r = await testConnection(t, c.id, actionType, opts.turnOnChecks ? { turnOnChecks: true } : {});
+  if (c.kind === "zapier" || c.kind === "mcp_server") return gatewayTestJson(t.siteId, c, r);
   if (c.kind === "calendly") {
     const label = c.calendly?.label ?? "";
     return {
@@ -718,6 +757,7 @@ export function problemWords(problem: string, eventType: string): string {
 
 /** @returns One connection in a line or two, for a person. */
 function describe(c: Record<string, unknown>): string {
+  if (c["kind"] === "zapier" || c["kind"] === "mcp_server") return describeGateway(c);
   const used = c["used_by"] as { agents: string[]; action_types: string[] };
   const tags = [c["is_default"] ? "default" : "", ...used.agents].filter(Boolean);
   if (c["kind"] === "calendly") {
@@ -840,7 +880,7 @@ export async function cmdConnectionsDelete(ctx: Ctx, ref: string | undefined, ar
     const c = resolveConnection(await listConnections(t), ref, t.siteId);
     await confirmOrStop(args.asker ?? terminalAsker, {
       summary:
-        `${bold(`Delete the connection "${plainText(c.name)}"`)} (${plainText(c.url)})` +
+        `${bold(`Delete the connection "${plainText(c.name)}"`)} (${plainText(c.url || c.gateway?.serverHost || c.calendly?.label || "")})` +
         (inUse(c) ? `\n  It is used by ${usageWords(c)}; choose another connection for them first.` : ""),
       needsYes: "Deleting a connection can't be undone, so it needs a yes. Once the user agrees, run again with --yes.",
       question: `Delete "${plainText(c.name)}"?`,
@@ -856,6 +896,15 @@ export async function cmdConnectionsDelete(ctx: Ctx, ref: string | undefined, ar
 /** @returns A test's outcome in lines, for a person. */
 function testLines(payload: Record<string, unknown>): string {
   const conn = payload["connection"] as { name: string; kind?: string };
+  if (conn.kind === "zapier" || conn.kind === "mcp_server") {
+    const tools = toolLines(payload);
+    return [
+      `${bold(String(payload["verdict"]))}  ${conn.kind === "zapier" ? "Zapier" : "MCP server"}  ${dim(`connection "${plainText(conn.name)}"`)}`,
+      ...(tools ? ["", tools] : []),
+      "",
+      String(payload["next"]),
+    ].join("\n");
+  }
   if (conn.kind === "calendly") {
     return [
       `${bold(String(payload["verdict"]))}  Calendly  ${dim(`connection "${plainText(conn.name)}"`)}`,
@@ -948,6 +997,10 @@ export function bindLines(payload: Record<string, unknown>): string {
   const action = String(payload["action"]);
   const c = payload["connection"] as Record<string, unknown>;
   const who = action === "default" ? "Every action" : action === "booking" ? "The Booking agent" : bold(action);
+  if (c["kind"] === "zapier" || c["kind"] === "mcp_server") {
+    const check = payload["check_tool"] ? `, checking with ${plainText(String(payload["check_tool"]))} first` : "";
+    return `${who} now runs ${bold(plainText(String(payload["tool"])))} on "${plainText(String(c["name"]))}"${check}.`;
+  }
   if (c["kind"] === "calendly") {
     const cal = (c["calendly"] ?? {}) as Record<string, unknown>;
     return [`Bookings go to Calendly: ${plainText(String(cal["event_type_name"] ?? ""))}.`, "Availability checks are on."].join("\n");
@@ -1021,11 +1074,68 @@ function writeEnvArg(flags: Flags): { writeEnv?: WriteEnv } {
   return writeEnv ? { writeEnv } : {};
 }
 
+/** @returns `--tool`, `--check-tool` and `--arg` for a bind. */
+export function gatewayBindFlags(flags: Flags): Pick<BindArgs, "tool" | "checkTool" | "args"> {
+  const args = listFlag(flags, "arg");
+  return {
+    ...(str(flags, "tool") !== undefined ? { tool: str(flags, "tool") as string } : {}),
+    ...(str(flags, "check-tool") !== undefined ? { checkTool: str(flags, "check-tool") as string } : {}),
+    ...(args.length > 0 ? { args } : {}),
+  };
+}
+
+/** Runs `nxis connections create --kind zapier|mcp-server`. */
+async function cmdConnectionsCreateGateway(ctx: Ctx, kind: "zapier" | "mcp_server", flags: Flags): Promise<void> {
+  const creds = credentialFlags((n) => flags.get(n));
+  if (bool(flags, "default") || flags.has("write-env") || flags.has("event-type")) {
+    throw failed(`${kind === "zapier" ? "A Zapier" : "An MCP server"} connection runs the tool each action picks: --default, --write-env and --event-type don't go with it.`, "invalid_input", {
+      field: "kind",
+    });
+  }
+  if (kind === "mcp_server" && creds.address) throw failed("--address-file and --address-stdin are for Zapier. An MCP server takes --url.", "invalid_input", { field: "address" });
+  const payload = await createGatewayOp(ctx, {
+    kind,
+    ...(str(flags, "name") !== undefined ? { name: str(flags, "name") as string } : {}),
+    ...(str(flags, "url") !== undefined ? { url: str(flags, "url") as string } : {}),
+    oauth: bool(flags, "oauth"),
+    ...creds,
+  });
+  ctx.io.emit(payload, () => readyLines(payload, "Created"));
+}
+
+/** Runs `nxis connections reconnect <name|id>`. */
+async function cmdConnectionsReconnect(ctx: Ctx, ref: string | undefined, flags: Flags): Promise<void> {
+  const payload = await reconnectOp(ctx, ref, {
+    ...(str(flags, "name") !== undefined ? { name: str(flags, "name") as string } : {}),
+    ...(str(flags, "url") !== undefined ? { url: str(flags, "url") as string } : {}),
+    oauth: bool(flags, "oauth"),
+    ...credentialFlags((n) => flags.get(n)),
+  });
+  ctx.io.emit(payload, () => readyLines(payload, "Signed in again:"));
+}
+
+/** Runs `nxis connections in-actions`. */
+async function cmdConnectionsInActions(ctx: Ctx): Promise<void> {
+  const payload = await oldGatewaysOp(await siteRefOf(ctx));
+  ctx.io.emit(payload, () => oldLines(payload));
+}
+
+/** Runs `nxis connections move <gateway|action> [--name <name>]`. */
+async function cmdConnectionsMove(ctx: Ctx, ref: string | undefined, name: string | undefined): Promise<void> {
+  const payload = await moveOp(await siteRefOf(ctx), ref, name);
+  ctx.io.emit(payload, () => `Moved to ${describeGateway(payload["connection"] as Record<string, unknown>)}\n\n${String(payload["next"])}`);
+}
+
+/** @returns A gateway connection's problem, for {@link problemWords}' callers that don't know the kind. */
+export { gatewayProblemWords };
+
 /** How to call `nxis connections`. */
 const CONNECTIONS_USAGE =
   "Try `nxis connections list`, `nxis connections create --name <name> --url <url> [--default] [--write-env <file>]`, " +
   "`nxis connections rotate <name|id> [--write-env <file>]`, `nxis connections test <name|id> [--action <type>] [--turn-on-checks]` " +
   "`nxis connections create --calendly [--name <name>] [--event-type <name|uri>]`, `nxis connections route <booking|action|default> <name|id>` " +
+  "`nxis connections create --kind zapier|mcp-server`, `nxis connections reconnect <name|id>`, `nxis connections in-actions`, " +
+  "`nxis connections move <gateway|action>` " +
   "or `nxis connections delete <name|id>`.";
 
 /** Routes `nxis connections <sub>`. */
@@ -1036,6 +1146,14 @@ export async function runConnections(ctx: Ctx, positional: string[], flags: Flag
     case undefined:
       return cmdConnectionsList(ctx);
     case "create":
+      if (str(flags, "kind") !== undefined || flags.has("kind")) {
+        const kind = (str(flags, "kind") ?? "").trim().toLowerCase();
+        if (kind === "zapier" || kind === "mcp-server" || kind === "mcp_server") return cmdConnectionsCreateGateway(ctx, kind === "zapier" ? "zapier" : "mcp_server", flags);
+        if (kind === "calendly") flags.set("calendly", true);
+        else if (kind !== "website") {
+          throw failed("--kind takes website, calendly, zapier or mcp-server.", "invalid_input", { field: "kind" });
+        }
+      }
       if (bool(flags, "calendly")) {
         if (str(flags, "url") !== undefined || bool(flags, "default")) {
           throw failed("A Calendly connection has no address and can't be the site's default: leave out --url and --default.", "invalid_input", {
@@ -1054,6 +1172,12 @@ export async function runConnections(ctx: Ctx, positional: string[], flags: Flag
         makeDefault: bool(flags, "default"),
         ...writeEnvArg(flags),
       });
+    case "reconnect":
+      return cmdConnectionsReconnect(ctx, ref, flags);
+    case "in-actions":
+      return cmdConnectionsInActions(ctx);
+    case "move":
+      return cmdConnectionsMove(ctx, ref, str(flags, "name"));
     case "rotate":
       return cmdConnectionsRotate(ctx, ref, { yes: bool(flags, "yes"), ...writeEnvArg(flags) });
     case "delete":
@@ -1070,6 +1194,7 @@ export async function runConnections(ctx: Ctx, positional: string[], flags: Flag
         connection: positional[2] ?? "",
         ...(supportsCheck !== undefined ? { supportsCheck } : {}),
         ...(str(flags, "availability-url") !== undefined ? { availabilityUrl: str(flags, "availability-url") as string } : {}),
+        ...gatewayBindFlags(flags),
       });
     }
     case "test":

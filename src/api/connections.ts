@@ -53,10 +53,54 @@ export interface Connection {
    * set, or the service doesn't say.
    */
   answersChecks: boolean | null;
-  /** `website` (an address with a signing secret) or `calendly` (a Calendly event type). */
-  kind: "website" | "calendly";
+  /**
+   * `website` (an address with a signing secret), `calendly` (a Calendly event type), `zapier` (the
+   * user's Zapier actions) or `mcp_server` (any MCP server, signed in with OAuth 2.1 or a token).
+   */
+  kind: "website" | "calendly" | "zapier" | "mcp_server";
   /** Calendly connections: the event type and account; null for a website connection. */
   calendly: CalendlyLink | null;
+  /** Zapier and MCP server connections: the server and how it signs in; null for other kinds. */
+  gateway: GatewayLink | null;
+}
+
+/** A Zapier or MCP server connection's server and sign-in. It never holds a credential. */
+export interface GatewayLink {
+  /** The server's host. A Zapier address holds a secret, so only its host is shown. */
+  serverHost: string;
+  signedIn: boolean;
+  /** `oauth`, `token`, `address` (Zapier's own address signs in), or "" for none. */
+  signIn: string;
+  /** The OAuth 2.1 authorization server, for display. */
+  authorizationServer: string;
+  /** NEEDS_RECONNECT, SERVER_UNREACHABLE, TOOL_MISSING, or "" for none. */
+  problem: string;
+  problemAt: string | null;
+  credentialChangedAt: string | null;
+}
+
+/** What one route on a Zapier or MCP server connection runs. */
+export interface GatewayChoice {
+  /** The tool; for Zapier, the Zapier action's id. */
+  tool: string;
+  toolLabel: string;
+  checkTool: string;
+  checkToolLabel: string;
+}
+
+/** The names of GatewayProblem's values, for a service that sends them as numbers. */
+const GATEWAY_PROBLEMS: Record<number, string> = {
+  1: "NEEDS_RECONNECT",
+  2: "EVENT_TYPE_UNAVAILABLE",
+  3: "BOOKING_LIMIT",
+  4: "SERVER_UNREACHABLE",
+  5: "TOOL_MISSING",
+};
+
+/** @returns A GatewayProblem's name from a name or a number; "" for none. */
+function gatewayProblemName(value: unknown): string {
+  const name = typeof value === "number" ? (GATEWAY_PROBLEMS[value] ?? "") : text(value);
+  return name === "GATEWAY_PROBLEM_UNSPECIFIED" ? "" : name;
 }
 
 /** What a Calendly connection books into. It never holds the account's tokens or grant. */
@@ -85,6 +129,8 @@ export interface ConnectionRouteInfo {
   availabilityUrl: string;
   /** The hosted agents whose requests take this route: `quote`, `booking`. */
   agents: string[];
+  /** Routes to a Zapier or MCP server connection: what they run there; null for other kinds. */
+  gatewayChoice: GatewayChoice | null;
 }
 
 /** A site's connections, oldest first, and which one is its default. */
@@ -174,11 +220,29 @@ export function parseConnection(raw: unknown): Connection {
   };
 }
 
-/** @returns A connection's kind, and its Calendly event type when it is one. */
-function kindOf(body: Record<string, unknown>): Pick<Connection, "kind" | "calendly"> {
+/** @returns A connection's kind, and its Calendly event type or its server when it is one. */
+function kindOf(body: Record<string, unknown>): Pick<Connection, "kind" | "calendly" | "gateway"> {
   const kind = body["kind"];
   const isCalendly = kind === "CONNECTION_KIND_CALENDLY" || kind === 2;
-  if (!isCalendly) return { kind: "website", calendly: null };
+  const isZapier = kind === "CONNECTION_KIND_ZAPIER" || kind === 3;
+  const isMcpServer = kind === "CONNECTION_KIND_MCP_SERVER" || kind === 4;
+  if (isZapier || isMcpServer) {
+    const g = object(body["gateway"]) ?? {};
+    return {
+      kind: isZapier ? "zapier" : "mcp_server",
+      calendly: null,
+      gateway: {
+        serverHost: text(g["serverHost"]),
+        signedIn: g["signedIn"] === true,
+        signIn: text(g["signIn"]),
+        authorizationServer: text(g["authorizationServer"]),
+        problem: gatewayProblemName(g["problem"]),
+        problemAt: text(g["problemAt"]) || null,
+        credentialChangedAt: text(g["credentialChangedAt"]) || null,
+      },
+    };
+  }
+  if (!isCalendly) return { kind: "website", calendly: null, gateway: null };
   const block = object(body["calendly"]) ?? {};
   const choice = object(block["presetChoice"]) ?? {};
   const value = (v: unknown): unknown => object(v)?.["value"] ?? v;
@@ -188,6 +252,7 @@ function kindOf(body: Record<string, unknown>): Pick<Connection, "kind" | "calen
   const problemName = typeof problem === "number" ? (problemNames[problem] ?? "") : text(problem);
   return {
     kind: "calendly",
+    gateway: null,
     calendly: {
       eventType: text(value(choice["id"])),
       label: text(value(choice["label"])),
@@ -210,7 +275,15 @@ function parseRoute(raw: unknown): ConnectionRouteInfo {
     supportsCheck: r["supportsCheck"] === true,
     availabilityUrl: text(r["availabilityUrl"]),
     agents: strings(r["agents"]),
+    gatewayChoice: choiceOf(r["gatewayChoice"]),
   };
+}
+
+/** @returns A GatewayRouteChoice as read; null when there is none. */
+function choiceOf(raw: unknown): GatewayChoice | null {
+  const c = object(raw);
+  if (!c || !text(c["tool"])) return null;
+  return { tool: text(c["tool"]), toolLabel: text(c["toolLabel"]), checkTool: text(c["checkTool"]), checkToolLabel: text(c["checkToolLabel"]) };
 }
 
 /** @returns The list in an answer shaped as ListConnectionsResponse. */
@@ -557,6 +630,24 @@ export interface ConnectionTest {
   openSlots?: number;
   /** Calendly connections: the day checked, YYYY-MM-DD. */
   checkedDate?: string;
+  /** MCP server connections: the tools the server offers. Empty for Zapier: see `zapierActions`. */
+  tools?: { name: string; description: string }[];
+  /**
+   * Zapier connections: the Zapier actions turned on in Zapier. A route runs one by its `key`
+   * (`<app>:<action>`); `read` ones can check availability first.
+   */
+  zapierActions?: ZapierAction[];
+}
+
+/** A Zapier action turned on in Zapier, as a Zapier connection's test lists it. */
+export interface ZapierAction {
+  /** `<app>:<action>`, such as `GoogleMailV2CLIAPI:send_email`: what `--tool` and `--check-tool` take. */
+  key: string;
+  /** "Gmail: Send Email". */
+  label: string;
+  app: string;
+  /** It only reads (a search), so it can check availability. */
+  read: boolean;
 }
 
 /** @returns A number from a JSON number or a numeric string (int64 is sent as a string), else 0. */
@@ -602,11 +693,18 @@ export function parseConnectionTest(raw: unknown): ConnectionTest {
     returnedHold: r["returnedHold"] === true,
     checkSupportOff: strings(r["checkSupportOff"]),
     checkSupportTurnedOn: strings(r["checkSupportTurnedOn"]),
-    problem: ((p) => (p === "GATEWAY_PROBLEM_UNSPECIFIED" ? "" : p))(
-      typeof r["problem"] === "number" ? ({ 1: "NEEDS_RECONNECT", 2: "EVENT_TYPE_UNAVAILABLE", 3: "BOOKING_LIMIT" } as Record<number, string>)[r["problem"]] ?? "" : text(r["problem"]),
-    ),
+    problem: gatewayProblemName(r["problem"]),
     openSlots: num(r["openSlots"]),
     checkedDate: text(r["checkedDate"]),
+    tools: (Array.isArray(r["tools"]) ? (r["tools"] as unknown[]) : []).map((t) => {
+      const o = object(t) ?? {};
+      const value = (v: unknown): string => text(object(v)?.["value"] ?? v);
+      return { name: plainText(value(o["name"])), description: plainText(value(o["description"])) };
+    }).filter((t) => t.name),
+    zapierActions: (Array.isArray(r["zapierActions"]) ? (r["zapierActions"] as unknown[]) : []).map((a) => {
+      const o = object(a) ?? {};
+      return { key: plainText(text(o["key"])), label: plainText(text(o["label"])), app: plainText(text(o["app"])), read: o["read"] === true };
+    }).filter((a) => a.key),
   };
 }
 
@@ -641,4 +739,177 @@ export async function testConnection(
     timeoutMs: 45_000,
   }).catch(mapped(t.siteId, { connection_id: id }, "item"));
   return parseConnectionTest(raw);
+}
+
+// ── Zapier and MCP server connections ───────────────────────────────────────
+
+/** The two kinds that reach a server through MCP. */
+export type GatewayKind = "zapier" | "mcp_server";
+
+/** What a Zapier or MCP server connection is created or reconnected with. Never traced or shown. */
+export interface GatewaySignIn {
+  /** MCP server: the server's https address. Zapier: its MCP address, which is itself a credential. */
+  url?: string;
+  /** A token the server gave the user. */
+  token?: string;
+  /** An OAuth 2.1 grant, from a finished sign-in. */
+  grantId?: string;
+}
+
+/** @returns The request body as the trace may show it: no token, and no Zapier address. */
+function traced(body: Record<string, unknown>, kind: GatewayKind | null): Record<string, unknown> {
+  const out = { ...body };
+  if ("auth_token" in out) out["auth_token"] = "<redacted>";
+  if (kind === "zapier" && "url" in out) out["url"] = "<redacted>";
+  return out;
+}
+
+/**
+ * Creates a Zapier or MCP server connection. The answer never carries its credential.
+ *
+ * @throws CliError `invalid_input` (exit 1) for an address, token or name the service refuses;
+ * `connection_name_taken` (exit 1); `site_not_verified` (exit 2); and whatever {@link request} throws.
+ */
+export async function createGatewayConnection(
+  t: SiteRef,
+  input: { kind: GatewayKind; name?: string } & GatewaySignIn,
+): Promise<Connection> {
+  const body: Record<string, unknown> = {
+    parent: siteParent(t.orgId, t.siteId),
+    kind: input.kind === "zapier" ? "CONNECTION_KIND_ZAPIER" : "CONNECTION_KIND_MCP_SERVER",
+    url: input.url ?? "",
+    ...(input.name ? { name: input.name } : {}),
+    ...(input.token ? { auth_token: input.token } : {}),
+    ...(input.grantId ? { oauth_grant_id: input.grantId } : {}),
+  };
+  const raw = await request<unknown>(collectionUrl(t.config, t.orgId, t.siteId), {
+    method: "POST",
+    token: t.token,
+    body,
+    traceBody: traced(body, input.kind),
+  }).catch(mapped(t.siteId, input.name ? { name: input.name } : {}));
+  return parseConnection(object(raw)?.["connection"]);
+}
+
+/**
+ * Changes a Zapier or MCP server connection: its name, its address, or how it signs in. A new
+ * token or grant is a reconnect, and every action on the connection uses it from then on.
+ */
+export async function updateGatewayConnection(
+  t: SiteRef,
+  c: Connection,
+  input: { name?: string } & GatewaySignIn,
+): Promise<Connection> {
+  const paths: string[] = [];
+  const body: Record<string, unknown> = { connection: `${siteParent(t.orgId, t.siteId)}/connections/${c.id}` };
+  if (input.name !== undefined) (body["name"] = input.name), paths.push("name");
+  if (input.url !== undefined) (body["url"] = input.url), paths.push("url");
+  if (input.token !== undefined) (body["auth_token"] = input.token), paths.push("auth_token");
+  if (input.grantId !== undefined) (body["oauth_grant_id"] = input.grantId), paths.push("oauth_grant_id");
+  body["update_mask"] = paths.join(",");
+  const raw = await request<unknown>(connectionUrl(t.config, t.orgId, t.siteId, c.id), {
+    method: "PATCH",
+    token: t.token,
+    body,
+    traceBody: traced(body, c.kind === "zapier" ? "zapier" : "mcp_server"),
+  }).catch(mapped(t.siteId, { connection_id: c.id }, "item"));
+  return parseConnection(raw);
+}
+
+/** The action type enum's name: `QUOTE_ACTION`; undefined for the site default. */
+export interface GatewayRouteInput {
+  actionType?: string;
+  connectionId: string;
+  tool: string;
+  checkTool?: string;
+  /** Fixed argument defaults for the tool (MCP server connections). */
+  toolArguments?: Record<string, unknown>;
+}
+
+/**
+ * Points one action at a Zapier or MCP server connection, with the tool it runs there.
+ *
+ * @returns The site's connections as they now are.
+ */
+export async function setGatewayRoute(t: SiteRef, route: GatewayRouteInput): Promise<ConnectionList> {
+  const choice: Record<string, unknown> = { tool: route.tool };
+  if (route.checkTool) choice["check_tool"] = route.checkTool;
+  if (route.toolArguments && Object.keys(route.toolArguments).length > 0) choice["tool_arguments"] = route.toolArguments;
+  const raw = await request<unknown>(`${collectionUrl(t.config, t.orgId, t.siteId)}:setActionRoute`, {
+    method: "POST",
+    token: t.token,
+    body: {
+      parent: siteParent(t.orgId, t.siteId),
+      ...(route.actionType ? { action_type: route.actionType } : {}),
+      kind: "ROUTE_CONNECTION",
+      connection_id: route.connectionId,
+      gateway_choice: choice,
+    },
+  }).catch(mapped(t.siteId, { connection_id: route.connectionId }, "item"));
+  return parseConnectionList(object(raw)?.["connections"] ?? {});
+}
+
+/** A server set up inside actions' routes, before Connections could hold it. */
+export interface OldGateway {
+  /** Names it to {@link moveGateway}. Not a credential. */
+  key: string;
+  kind: GatewayKind;
+  serverHost: string;
+  signIn: string;
+  suggestedName: string;
+  /** The routes that use it: `default`, `QuoteAction` … */
+  actionTypes: string[];
+  /** The tool each of those routes runs, in the same order. */
+  tools: string[];
+}
+
+/** @returns One OldGateway as read. */
+function parseOldGateway(raw: unknown): OldGateway {
+  const g = object(camelKeys(raw)) ?? {};
+  const choices = Array.isArray(g["choices"]) ? (g["choices"] as unknown[]) : [];
+  return {
+    key: text(g["key"]),
+    kind: g["kind"] === "CONNECTION_KIND_ZAPIER" || g["kind"] === 3 ? "zapier" : "mcp_server",
+    serverHost: text(g["serverHost"]),
+    signIn: text(g["signIn"]),
+    suggestedName: text(g["suggestedName"]),
+    actionTypes: strings(g["actionTypes"]),
+    tools: choices.map((c) => text(object(c)?.["tool"])),
+  };
+}
+
+/** Lists the servers set up inside actions, one per server and sign-in. Never a credential. */
+export async function listOldGateways(t: SiteRef): Promise<OldGateway[]> {
+  const raw = await request<unknown>(`${collectionUrl(t.config, t.orgId, t.siteId)}:oldGateways`, { token: t.token }).catch(
+    mapped(t.siteId, {}, "item"),
+  );
+  const list = object(raw)?.["gateways"];
+  return (Array.isArray(list) ? list : []).map(parseOldGateway);
+}
+
+/**
+ * Moves one server set up inside actions into Connections: a connection with its address and
+ * sign-in as they are, and every action that used it pointed at the connection. All or nothing.
+ *
+ * @throws CliError `old_gateway_not_found` (exit 2) when no action uses it any more;
+ * `routes_changed` (exit 1) when the actions changed while moving; and the create refusals.
+ */
+export async function moveGateway(t: SiteRef, key: string, name?: string): Promise<{ connection: Connection; moved: string[] }> {
+  const raw = await request<unknown>(`${collectionUrl(t.config, t.orgId, t.siteId)}:moveGateway`, {
+    method: "POST",
+    token: t.token,
+    body: { parent: siteParent(t.orgId, t.siteId), key, ...(name ? { name } : {}) },
+  }).catch((err: unknown) => {
+    if (err instanceof CliError) {
+      const info = serviceReason(err);
+      if (info?.reason === "OLD_GATEWAY_NOT_FOUND") throw needsUser(plainText(err.message), "old_gateway_not_found", { site: t.siteId });
+      if (info?.reason === "ROUTES_CHANGED") throw failed(plainText(err.message), "routes_changed", { site: t.siteId });
+    }
+    return mapped(t.siteId, name ? { name } : {})(err);
+  });
+  const body = object(raw) ?? {};
+  return {
+    connection: parseConnection(body["connection"]),
+    moved: strings(body["moved_action_types"] ?? body["movedActionTypes"]),
+  };
 }

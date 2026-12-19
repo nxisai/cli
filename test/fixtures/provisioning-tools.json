@@ -1,9 +1,101 @@
 {
   "about": "The tools/list results the tool definitions in src/tools/ are checked against. Re-record with `node scripts/record-tools.mjs` after `npm run build`.",
-  "source": "recorded 2026-11-04; nxis_shopify_collections, nxis_shopify_import, nxis_bot_check and nxis_bot_allowlist generated from the server's own tool definitions (its tools/list encoding), not recorded: re-record with `node scripts/record-tools.mjs` once they are deployed",
+  "source": "recorded 2026-11-04; nxis_shopify_collections, nxis_shopify_import, nxis_bot_check, nxis_bot_allowlist, nxis_agent_access, nxis_action_policy, nxis_set_action_policy, nxis_action_log, nxis_gateway_connections and nxis_gateway_connection generated from the server's own tool definitions (its tools/list encoding), not recorded: re-record with `node scripts/record-tools.mjs` once they are deployed",
   "recorded_at": "2026-11-04",
   "provisioning": {
     "tools": [
+      {
+        "name": "nxis_action_log",
+        "description": "Read the site's agent activity, newest first: each time an agent tried an action (nxis_action), with the agent and its level, the person (an id for this business only, and whether they were signed in), the permission or approval it ran under, the rule, the outcome (committed, pending_confirm, approval_required, refused and so on), and whether the agent's signature checked out. Requests whose signature didn't check out are entries of kind signature, one per hour and claimed agent, with a count. Filters: since (7d by default; a period such as 24h or 30d, or a date), agent (a host such as claude.ai, or a client's URL), outcome, and signature (verified, invalid, unchecked or none). Up to limit entries (50, at most 500); page_token continues. Read-only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "type": "string",
+              "description": "Site id. Required on the provisioning endpoint."
+            },
+            "since": {
+              "type": "string",
+              "description": "7d, 24h, 30m, 2w, or a date such as 2026-12-01. Default 7d."
+            },
+            "agent": {
+              "type": "string",
+              "description": "Only this agent: a host such as claude.ai, or a client's URL"
+            },
+            "outcome": {
+              "type": "string",
+              "description": "Only this outcome, such as committed, pending_confirm, approval_required or refused"
+            },
+            "signature": {
+              "type": "string",
+              "enum": [
+                "verified",
+                "invalid",
+                "unchecked",
+                "none"
+              ],
+              "description": "Only requests whose agent signature was this. invalid: possible impersonation."
+            },
+            "limit": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "description": "At most this many entries. Default 50."
+            },
+            "page_token": {
+              "type": "string",
+              "description": "next_page_token from the previous answer"
+            }
+          }
+        }
+      },
+      {
+        "name": "nxis_action_policy",
+        "description": "Read the rules agents follow to act on the site: one row per action the site takes (quote, reserve and so on), then the default for any other. Each row has the risk (low, medium or high), which agents may act (any, or only allowed ones), the proof of the person (none, email, signin or key), when a person confirms (never, outside-permission or always), the personal details sent to the business, and one person's daily cap (max_per_day; the tier's default is 20, 10 or 3 by risk). set_by_owner shows what the owner changed. Also the agents the owner allowed or blocked, and the signatures setting. Read-only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "type": "string",
+              "description": "Site id. Required on the provisioning endpoint."
+            }
+          }
+        }
+      },
+      {
+        "name": "nxis_agent_access",
+        "description": "List, allow or block the agents that act on the site, and read or set what the site does with a request whose signed agent identity doesn't check out. With no agent, access or signatures it only reads: the agents the owner allowed or blocked, each with the level it was last seen at (anonymous, named, key-proven or allowed) and its requests in the last 7 days whose signature didn't check out, and the agents such requests claimed to be. agent (a host such as claude.ai, or a client's https URL) with access allow, block or forget changes one entry; forget removes it, so the agent is treated like any other. signatures \"track\" (the default) serves a request whose signature doesn't check out as an anonymous visitor and records it; \"enforce\" turns it away. Agents that don't sign, and agents whose signing keys can't be reached, are always served either way.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "type": "string",
+              "description": "Site id. Required on the provisioning endpoint."
+            },
+            "agent": {
+              "type": "string",
+              "description": "An agent's host, such as claude.ai, or its client's https URL. Goes with access."
+            },
+            "access": {
+              "type": "string",
+              "enum": [
+                "allow",
+                "block",
+                "forget"
+              ],
+              "description": "allow, block, or forget (remove the entry). Goes with agent."
+            },
+            "signatures": {
+              "type": "string",
+              "enum": [
+                "track",
+                "enforce"
+              ],
+              "description": "track or enforce. Omit to read."
+            }
+          }
+        }
+      },
       {
         "name": "nxis_aio_files",
         "description": "The AI discovery documents for this site — llms.txt, agents.md, ai-catalog.json and mcp/catalog.json — with the path each belongs at. Write them into the site's public root and deploy. Merge rather than overwrite if any already exist.",
@@ -425,6 +517,93 @@
         }
       },
       {
+        "name": "nxis_set_action_policy",
+        "description": "Set the rule agents follow for one action on the site. Give the action (quote, reserve, schedule and so on, or default for every action without its own rule) and any of: risk (low, medium or high), agents (any, or allowed for only the agents the owner allowed), proof (none, email, signin or key), confirm (never, outside-permission or always), fields (the personal details sent to the business: name, email, phone) and max_per_day (one person's cap a day; the tier's default is 20, 10 or 3 by risk). What isn't given stays as it was. reset: true removes the owner's rule, back to the defaults for its risk. mode preview reports the change, and in loosened what it would let through that the rule doesn't today, without saving; save (the default) saves it. Only an action the site takes can have a rule.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "type": "string",
+              "description": "Site id. Required on the provisioning endpoint."
+            },
+            "action": {
+              "type": "string",
+              "description": "quote, reserve, schedule, ask, apply, buy, order, donate, pay, a schema.org type such as QuoteAction, or default"
+            },
+            "risk": {
+              "type": "string",
+              "enum": [
+                "low",
+                "medium",
+                "high"
+              ],
+              "description": "The action's risk. Fields not set follow its defaults."
+            },
+            "agents": {
+              "type": "string",
+              "enum": [
+                "any",
+                "allowed"
+              ],
+              "description": "any agent, or only the agents the owner allowed"
+            },
+            "proof": {
+              "type": "string",
+              "enum": [
+                "none",
+                "email",
+                "signin",
+                "key"
+              ],
+              "description": "What the person proves: nothing, their email, a sign-in, or a sign-in through an agent that proves itself with a key"
+            },
+            "confirm": {
+              "type": "string",
+              "enum": [
+                "never",
+                "outside-permission",
+                "always"
+              ],
+              "description": "When a person confirms the action"
+            },
+            "fields": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "name",
+                  "email",
+                  "phone"
+                ],
+                "description": "A personal detail"
+              },
+              "description": "The personal details the action sends to the business"
+            },
+            "max_per_day": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 10000,
+              "description": "One person's cap a day for this action at this site"
+            },
+            "reset": {
+              "type": "boolean",
+              "description": "Remove the owner's rule, back to the defaults for its risk"
+            },
+            "mode": {
+              "type": "string",
+              "enum": [
+                "save",
+                "preview"
+              ],
+              "description": "preview reports the change without saving. Default save."
+            }
+          },
+          "required": [
+            "action"
+          ]
+        }
+      },
+      {
         "name": "nxis_set_site_name",
         "description": "Set the site's display name: the title its MCP server card shows, and the name it is listed under in the NxisAI app for Claude and ChatGPT. Use the business's or site's own name, as people would search for it.",
         "inputSchema": {
@@ -587,6 +766,106 @@
           },
           "required": [
             "mode"
+          ]
+        }
+      },
+      {
+        "name": "nxis_gateway_connections",
+        "description": "List the site's Zapier and MCP server connections: each one's name, kind (zapier or mcp_server), server, whether it is signed in and how (oauth, token, address), its status (connected, or the problem with what to do), and the actions routed to it with the tool each runs. set_up_in_actions lists servers set up inside an action before Connections could hold them, with the actions that use each; they keep working, and nxis_gateway_connection op move moves one into Connections. Never returns a credential. Read-only.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "type": "string",
+              "description": "Site id. Required on the provisioning endpoint."
+            }
+          }
+        }
+      },
+      {
+        "name": "nxis_gateway_connection",
+        "description": "Change the site's Zapier and MCP server connections. op connect_oauth adds an MCP server (any MCP server, the user's or another company's) that signs in with OAuth 2.1: the first call, with url and name, returns consent_url for the user to approve and a state; call again with that state and wait true to finish. op test lists the connection's tools (for Zapier, the Zapier actions turned on, by key) and records any problem. op route sends one action to the connection with the tool it runs (for Zapier, a Zapier action's key, never one of Zapier's own tools), an optional check_tool for availability, and fixed arguments; op unroute clears the action's route, so it falls back to the site's default route. op remove deletes the connection, refused while actions use it. op move moves a server set up inside actions (gateway, from nxis_gateway_connections set_up_in_actions) into a connection named name, with its address and sign-in as they are, and switches every action that used it; all or nothing. Never takes or returns a credential: to add a Zapier connection or one that signs in with a token, use the nxis CLI (nxis connections create) or the dashboard.",
+        "inputSchema": {
+          "type": "object",
+          "properties": {
+            "site": {
+              "type": "string",
+              "description": "Site id. Required on the provisioning endpoint."
+            },
+            "op": {
+              "type": "string",
+              "enum": [
+                "connect_oauth",
+                "test",
+                "route",
+                "unroute",
+                "remove",
+                "move"
+              ],
+              "description": "What to do."
+            },
+            "connection": {
+              "type": "string",
+              "minLength": 1,
+              "description": "test, route, remove: the connection's name (any case) or id."
+            },
+            "name": {
+              "type": "string",
+              "minLength": 1,
+              "description": "connect_oauth, move: the connection's name. Defaults to the server's host, or Zapier."
+            },
+            "gateway": {
+              "type": "string",
+              "minLength": 1,
+              "description": "move: the gateway from set_up_in_actions."
+            },
+            "url": {
+              "type": "string",
+              "minLength": 1,
+              "description": "connect_oauth: the MCP server's https address."
+            },
+            "state": {
+              "type": "string",
+              "minLength": 1,
+              "description": "connect_oauth: the state from the first call, to finish that sign-in."
+            },
+            "wait": {
+              "type": "boolean",
+              "description": "connect_oauth with state: wait up to a minute for the user to approve."
+            },
+            "action": {
+              "type": "string",
+              "enum": [
+                "default",
+                "reserve",
+                "schedule",
+                "quote",
+                "ask",
+                "apply",
+                "buy",
+                "order",
+                "donate",
+                "pay"
+              ],
+              "description": "route, unroute: the action."
+            },
+            "tool": {
+              "type": "string",
+              "minLength": 1,
+              "description": "route: the tool it runs; for Zapier, a Zapier action's key (<app>:<action>), as op test lists them under actions."
+            },
+            "check_tool": {
+              "type": "string",
+              "minLength": 1,
+              "description": "route: the tool that checks availability first; for Zapier, a read action's key. Leave out for none."
+            },
+            "arguments": {
+              "type": "object",
+              "description": "route, MCP server only: fixed argument defaults for the tool."
+            }
+          },
+          "required": [
+            "op"
           ]
         }
       }
