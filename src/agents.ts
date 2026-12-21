@@ -438,3 +438,161 @@ export function reloadHint(agent: AgentId): string {
       return "Restart your agent, or reload its MCP servers, to pick up the new connection.";
   }
 }
+
+/** Where an installed `nxis-onboarding` entry lives, and so how to change it. */
+export type InstalledKind = "project" | "claude-local" | "claude-user" | "cursor";
+
+/** An installed `nxis-onboarding` entry, as found in an agent's config. */
+export interface FoundServer {
+  kind: InstalledKind;
+  /** For a person: the file, or Claude Code and its scope. */
+  location: string;
+  /** The file it is in. Claude Code's own config is changed through `claude mcp`, never written. */
+  path: string;
+  /** The entry as written. */
+  entry: Record<string, unknown>;
+  /**
+   * For a Claude Code local-scope entry: the project folder it is kept under, which may be a
+   * parent of the working directory (the git top-level, where `claude mcp add` puts it).
+   */
+  projectDir?: string;
+}
+
+/** @returns The value when it is a plain object, else null. */
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+/** @returns The path without trailing slashes, except for the root itself. */
+function trimSlashes(path: string): string {
+  const trimmed = path.replace(/\/+$/, "");
+  return trimmed || (path.startsWith("/") ? "/" : path);
+}
+
+/** @returns The git top-level for this folder, or null outside a work tree. */
+function gitTopLevel(cwd: string): string | null {
+  if (!existsSync(cwd)) return null;
+  const res = git(cwd, ["rev-parse", "--show-toplevel"]);
+  const top = res?.status === 0 ? res.stdout.trim() : "";
+  return top || null;
+}
+
+/**
+ * Claude Code's local-scope entry for this folder: under the folder itself, then its git
+ * top-level (where `claude mcp add --scope local` keeps it), then each parent folder.
+ *
+ * @remarks
+ * A key is matched with or without trailing slashes; an exact key wins over one that differs only
+ * by them.
+ *
+ * @returns The project folder as written in Claude Code's config, and its entry; or null.
+ */
+function claudeLocalEntry(
+  projects: Record<string, unknown> | null,
+  cwd: string,
+): { projectDir: string; entry: Record<string, unknown> } | null {
+  if (!projects) return null;
+  const keys = Object.keys(projects);
+  const entryAt = (dir: string): { projectDir: string; entry: Record<string, unknown> } | null => {
+    const want = trimSlashes(dir);
+    const ordered = [want, ...keys.filter((key) => key !== want && trimSlashes(key) === want)];
+    for (const key of ordered) {
+      const entry = asRecord(asRecord(asRecord(projects[key])?.["mcpServers"])?.[SERVER_NAME]);
+      if (entry) return { projectDir: key, entry };
+    }
+    return null;
+  };
+  const dirs: string[] = [trimSlashes(cwd)];
+  const top = gitTopLevel(cwd);
+  if (top) dirs.push(trimSlashes(top));
+  for (let dir = trimSlashes(cwd); dirname(dir) !== dir; ) {
+    dir = dirname(dir);
+    dirs.push(dir);
+  }
+  for (const dir of new Set(dirs)) {
+    const found = entryAt(dir);
+    if (found) return found;
+  }
+  return null;
+}
+
+/**
+ * Finds the installed server: in this project's `.mcp.json`, then Claude Code's entry for this
+ * project (local scope, where `nxis mcp install` puts it: this folder, its git top-level, or a
+ * parent folder) or for every project (user scope), then Cursor's.
+ *
+ * @returns The first entry found, or null.
+ */
+export function findInstalledServer(cwd = process.cwd(), home = homedir()): FoundServer | null {
+  const projectPath = join(cwd, ".mcp.json");
+  const project = asRecord(asRecord(readJsonFile(projectPath)["mcpServers"])?.[SERVER_NAME]);
+  if (project) return { kind: "project", location: projectPath, path: projectPath, entry: project };
+
+  const claudePath = join(home, ".claude.json");
+  const claude = readJsonFile(claudePath);
+  const local = claudeLocalEntry(asRecord(claude["projects"]), cwd);
+  if (local) {
+    return {
+      kind: "claude-local",
+      location: `Claude Code (local scope: ${trimSlashes(local.projectDir)})`,
+      path: claudePath,
+      entry: local.entry,
+      projectDir: local.projectDir,
+    };
+  }
+  const user = asRecord(asRecord(claude["mcpServers"])?.[SERVER_NAME]);
+  if (user) return { kind: "claude-user", location: "Claude Code (user scope)", path: claudePath, entry: user };
+
+  const cursorPath = join(home, ".cursor", "mcp.json");
+  const cursor = asRecord(asRecord(readJsonFile(cursorPath)["mcpServers"])?.[SERVER_NAME]);
+  if (cursor) return { kind: "cursor", location: cursorPath, path: cursorPath, entry: cursor };
+  return null;
+}
+
+/**
+ * Replaces the arguments of an installed local server, keeping everything else about the entry.
+ *
+ * @remarks
+ * A file (`.mcp.json`, Cursor's) is rewritten in place, other entries kept. Claude Code's entry is
+ * removed and added again through `claude mcp`, at the scope it was found at, with the same
+ * command and environment, since Claude Code owns its config file.
+ *
+ * @throws CliError `claude_unavailable` when the entry is Claude Code's and `claude` can't be run;
+ * `claude_mcp_failed` when `claude mcp add` fails.
+ */
+export function updateServerArgs(found: FoundServer, args: string[]): void {
+  const command = String(found.entry["command"] ?? "");
+  if (found.kind === "project" || found.kind === "cursor") {
+    const doc = readJsonFile(found.path);
+    const servers = asRecord(doc["mcpServers"]) ?? {};
+    servers[SERVER_NAME] = { ...found.entry, args };
+    doc["mcpServers"] = servers;
+    writePrivateFile(found.path, `${JSON.stringify(doc, null, 2)}\n`);
+    return;
+  }
+  if (!hasCommand("claude")) {
+    throw failed(
+      "The server is installed in Claude Code, and the claude command isn't on PATH to change it. " +
+        "Run this where claude runs, or `nxis mcp install --force` with the toolsets you want.",
+      "claude_unavailable",
+      { location: found.location },
+    );
+  }
+  const scope = found.kind === "claude-local" ? "local" : "user";
+  // A local-scope entry is changed from the folder it is kept under, so Claude Code changes that
+  // entry and not a new one for the working directory.
+  const projectDir = found.kind === "claude-local" && found.projectDir ? trimSlashes(found.projectDir) : undefined;
+  const cwd = projectDir && existsSync(projectDir) ? projectDir : undefined;
+  const env = Object.entries(asRecord(found.entry["env"]) ?? {}).flatMap(([k, v]) => ["-e", `${k}=${String(v)}`]);
+  spawnSync("claude", ["mcp", "remove", "--scope", scope, SERVER_NAME], { stdio: "ignore", cwd });
+  const res = spawnSync(
+    "claude",
+    ["mcp", "add", "--transport", "stdio", "--scope", scope, SERVER_NAME, ...env, "--", command, ...args],
+    { stdio: ["ignore", "ignore", "pipe"], encoding: "utf8", cwd },
+  );
+  if (res.status !== 0) {
+    throw failed(`claude mcp add failed: ${(res.stderr ?? "").trim() || `exit ${res.status}`}`, "claude_mcp_failed", {
+      location: found.location,
+    });
+  }
+}

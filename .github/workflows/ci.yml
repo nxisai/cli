@@ -59,6 +59,11 @@ jobs:
       - name: Build
         run: npm run build
 
+      - name: MCP toolset sizes
+        # Prints what each toolset's tools/list costs per turn, and fails when the default grows
+        # more than 20% over scripts/toolset-budget.json.
+        run: node scripts/toolset-budget.mjs
+
       - name: Check the package contents
         # Catches a file that should not ship — or a missing one — before a
         # publish does. `files` in package.json is the allowlist.

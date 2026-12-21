@@ -24,15 +24,23 @@ Getting set up
   credits packs              Buyable credit packs
   credits buy <sku>          Buy a top-up (needs an active plan first)
   mcp install [--stdio] [--agent claude-code|cursor|mcp-json] [--force] [--print]
-              [--read-only] [--allow-unconfirmed]
+              [--toolsets <list>] [--read-only] [--allow-unconfirmed]
                              Wire the onboarding tools into your agent, as a local
                              server (\`nxis mcp serve\`) with no key in its config. --agent
                              picks the agent (default: detected), --force replaces an existing
                              entry, --print prints the config instead of installing it, and
-                             --read-only and --allow-unconfirmed go to the server it installs
+                             --toolsets, --read-only and --allow-unconfirmed go to the server
+                             it installs
+  mcp install --add-toolsets <list>
+                             Add toolsets to the installed server, keeping its others and
+                             its other flags; says already_enabled when it lists them
   mcp install --remote       Instead, create an MCP key and wire in the remote endpoint
-  mcp serve [--read-only] [--allow-unconfirmed]
-                             Run the onboarding tools as a local MCP server on stdio; asks
+  mcp serve [--toolsets <list>] [--read-only] [--allow-unconfirmed]
+                             Run the onboarding tools as a local MCP server on stdio. It lists
+                             the toolsets named (comma-separated: core, onboarding, agents,
+                             actions, connections, studio, shopify, or all; core is always
+                             on; default core,onboarding, or NXIS_MCP_TOOLSETS), and
+                             nxis_enable_toolsets adds more for the session; asks
                              you, through your agent, before a call that spends credits or
                              goes public, and shows you the sign-in, plan, credits, agreement
                              and scope choices there. --read-only refuses every call that may

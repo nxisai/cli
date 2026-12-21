@@ -7,15 +7,15 @@
  * a returning user may need nothing but `mcp install`.
  */
 
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { homedir } from "node:os";
 import { tryGetAccessToken } from "../auth.js";
-import { SERVER_NAME } from "../agents.js";
+import { findInstalledServer } from "../agents.js";
 import { listOrganizations } from "../api/accounts.js";
 import { getCredits, getSubscription, LIVE_STATUSES } from "../api/billing.js";
 import type { Ctx } from "../context.js";
 import { currentOrg, currentSite } from "../context.js";
 import { formatCredits } from "../output.js";
+import { DEFAULT_TOOLSETS, formatToolsets, parseToolsets, TOOLSETS_ENV } from "../tools/toolsets.js";
 import { accountIdFromClaims, decodeJwt, emailFromClaims } from "../tokens.js";
 
 /** Runs `nxis status`. */
@@ -26,6 +26,7 @@ export async function cmdStatus(ctx: Ctx): Promise<void> {
   const claims = token ? decodeJwt(token) : null;
   const accountId = accountIdFromClaims(claims);
 
+  const server = installedServer();
   const state: Record<string, unknown> = {
     ok: true,
     signed_in: Boolean(token && accountId),
@@ -41,7 +42,9 @@ export async function cmdStatus(ctx: Ctx): Promise<void> {
     active_site: currentSite(ctx),
     subscription: null,
     credits: null,
-    mcp_installed: mcpInstalled(),
+    // Found as `mcp_server` is: this project's .mcp.json, Claude Code's config, or Cursor's.
+    mcp_installed: server !== null,
+    mcp_server: server,
   };
 
   if (token && accountId) {
@@ -79,24 +82,65 @@ function issuerOf(token: string | null, config: Ctx["config"]): string {
   return typeof iss === "string" && iss ? iss.replace(/\/+$/, "") : config.auth.baseUrl;
 }
 
-/** Whether this project's `.mcp.json` already has the NxisAI MCP server. */
-function mcpInstalled(): boolean {
-  const path = join(process.cwd(), ".mcp.json");
-  if (!existsSync(path)) return false;
-  try {
-    const parsed: unknown = JSON.parse(readFileSync(path, "utf8"));
-    const servers = (parsed as Record<string, unknown> | null)?.["mcpServers"];
-    return Boolean(servers && typeof servers === "object" && SERVER_NAME in (servers as object));
-  } catch {
-    return false;
+/** Where the installed `nxis-onboarding` server was found, and the toolsets it lists. */
+export interface InstalledServer {
+  /** The config file it is in. */
+  location: string;
+  /** `stdio` for `nxis mcp serve`, `remote` for the remote endpoint. */
+  mode: "stdio" | "remote";
+  /**
+   * The toolsets it lists, as `--toolsets` takes them (`core,onboarding`, `all`). Null for the
+   * remote endpoint, which lists its own tools.
+   */
+  toolsets: string | null;
+  /** Where they come from: its `--toolsets`, its `NXIS_MCP_TOOLSETS`, or the server's default. */
+  toolsets_source: "flag" | "env" | "default" | null;
+}
+
+/**
+ * The installed server (see `findInstalledServer`), and the toolsets it lists.
+ *
+ * @returns Null when none is installed. An entry whose toolsets don't parse reports them as
+ * written, with source `flag` or `env`; the server it starts refuses them.
+ */
+export function installedServer(cwd = process.cwd(), home = homedir()): InstalledServer | null {
+  const found = findInstalledServer(cwd, home);
+  if (!found) return null;
+  if (typeof found.entry["url"] === "string") {
+    return { location: found.location, mode: "remote", toolsets: null, toolsets_source: null };
   }
+  return { location: found.location, mode: "stdio", ...entryToolsets(found.entry) };
+}
+
+/** @returns The toolsets a stdio entry's server lists: its flag, its environment, or the default. */
+export function entryToolsets(entry: Record<string, unknown>): Pick<InstalledServer, "toolsets" | "toolsets_source"> {
+  const args = Array.isArray(entry["args"]) ? entry["args"].filter((a): a is string => typeof a === "string") : [];
+  let flag: string | undefined;
+  args.forEach((arg, i) => {
+    if (arg === "--toolsets") flag = args[i + 1];
+    else if (arg.startsWith("--toolsets=")) flag = arg.slice("--toolsets=".length);
+  });
+  const env = asRecord(entry["env"])?.[TOOLSETS_ENV];
+  const [value, source] =
+    flag !== undefined ? [flag, "flag" as const] : typeof env === "string" && env.trim() ? [env, "env" as const] : [null, "default" as const];
+  if (value === null) return { toolsets: formatToolsets(DEFAULT_TOOLSETS), toolsets_source: source };
+  try {
+    return { toolsets: formatToolsets(parseToolsets(value)), toolsets_source: source };
+  } catch {
+    return { toolsets: value, toolsets_source: source };
+  }
+}
+
+/** @returns The value when it is a plain object, else null. */
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
 }
 
 /** Renders the status for a person. */
 function renderHuman(state: Record<string, unknown>): string {
   const lines: string[] = [];
   if (!state["signed_in"]) {
-    lines.push("Not signed in. Run `nxis login`.");
+    lines.push("Not signed in. Run `nxis login`.", ...mcpLines(state));
     return lines.join("\n");
   }
   lines.push(`Signed in as ${state["email"] ?? state["account_id"]}`);
@@ -124,6 +168,15 @@ function renderHuman(state: Record<string, unknown>): string {
     lines.push(`Credits: ${formatCredits(credits.remaining_milli)}${credits.lifetime ? " (lifetime)" : ""}`);
   }
 
-  lines.push(state["mcp_installed"] ? "MCP: configured in this project" : "MCP: not installed here");
+  lines.push(...mcpLines(state));
   return lines.join("\n");
+}
+
+/** The lines about the installed MCP server, signed in or not. */
+function mcpLines(state: Record<string, unknown>): string[] {
+  const server = state["mcp_server"] as InstalledServer | null;
+  if (!server) return ["MCP: not installed here"];
+  const lines = [`MCP: configured in ${server.location}`];
+  if (server.toolsets) lines.push(`MCP toolsets: ${server.toolsets}${server.toolsets_source === "default" ? " (the default)" : ""}`);
+  return lines;
 }

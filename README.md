@@ -194,9 +194,12 @@ nxis orgs create --name <name> [--website <url>]
 nxis orgs list
 nxis orgs use <org-id>
 nxis orgs update [--name <name>] [--website <url>] [--industry <text>]
-nxis mcp install [--print]       Wire the onboarding tools into your agent as a local server (no key)
+nxis mcp install [--print] [--toolsets <list>]
+                                 Wire the onboarding tools into your agent as a local server (no key)
+nxis mcp install --add-toolsets <list>
+                                 Add toolsets to the installed server, keeping the rest of its entry
 nxis mcp install --remote        Instead, create an MCP key and wire in the remote endpoint
-nxis mcp serve [--read-only] [--allow-unconfirmed]
+nxis mcp serve [--toolsets <list>] [--read-only] [--allow-unconfirmed]
                                  Run the onboarding tools as a local MCP server on stdio
 nxis mcp public on|off           Make the site's MCP server public, or not
 nxis mcp settings [--set key=value …]
@@ -318,6 +321,8 @@ settings as flags, checked against its setup the same way.
 | `--stdio` / `--remote` | `mcp install`: the local server (the default), or the remote endpoint with a key |
 | `--force` | `mcp install`: replace an existing MCP server entry |
 | `--print` | `mcp install`: print the MCP config instead of installing it |
+| `--toolsets <list>` | `mcp serve`, `mcp install`: the toolsets the local server lists, comma-separated, or `all`; `core` is always on (default `core,onboarding`). See [Toolsets](#toolsets) |
+| `--add-toolsets <list>` | `mcp install`: add toolsets to the installed local server, in place; `already_enabled` when it lists them |
 | `--set key=value` | `mcp settings`: change a setting; repeatable |
 | `--write`, `--out <dir>` | `discovery files`: merge the documents into the site's public root |
 | `--filter path=op:value` | `query`: a field filter; repeatable |
@@ -933,9 +938,11 @@ Studio not set up for the deployment is `studio_unavailable`; the edge not answe
 The agent starts `nxis mcp serve`, which speaks MCP on stdin and stdout and runs each tool call
 through the CLI: the provisioning tools on your organization's endpoint with the CLI's own
 provisioning key from the keychain (minted on first use), and `nxis_list_types` and `nxis_query`
-on the site's own public endpoint. It lists the same 16 tools under the same names as the remote
-server, with the same schemas. Nothing is minted at install time, and nothing secret is written to
-the agent's config.
+on the site's own public endpoint. The tools the remote server has keep its names and schemas; the
+local server adds the CLI's own (organizations, plans, connections, hosted agents, Studio and
+more). It lists the toolsets you choose, `core` and `onboarding` by default: see
+[Toolsets](#toolsets). Nothing is minted at install time, and nothing secret is written to the
+agent's config.
 
 - **The command** is the `nxis` you installed, by its absolute path, so the agent finds it whatever
   its `PATH`. When the CLI is running from `npx`'s cache (or another package runner's), which is
@@ -944,8 +951,8 @@ the agent's config.
   `mcp install --force` again after upgrading to move it on.
 - **Organization and site** come from the CLI's saved state when the server runs, so
   `nxis orgs use` takes effect on the next tool call without reinstalling. `--org`, `--site`,
-  `--api`, `--read-only` and `--allow-unconfirmed` given to `mcp install` are passed on to the
-  server; nothing else is.
+  `--api`, `--toolsets`, `--read-only` and `--allow-unconfirmed` given to `mcp install` are passed
+  on to the server; nothing else is.
 - **Scope before a submit.** An autofill `submit` that names no `pattern` or `media_type` first
   asks which pages it covers: all pages, or one of the site's path clusters (`/blog/*`,
   `/products/*`), each with its count (and an estimate for an import). The confirmation then names
@@ -1084,6 +1091,54 @@ Since the file stays on this machine, the installed `nxis`'s absolute path in it
 The two share the server name, so `--force` replaces one with the other. The onboarding skill
 calls the `nxis-onboarding` tools by name, so it works with either; with the local server, sign
 in with the CLI first (`nxis login`, `nxis orgs use <id>`).
+
+### Toolsets
+
+An MCP client sends every listed tool's name, description and input schema to the model on every
+turn. All 63 tools are about 82,000 characters (roughly 20,000 to 26,000 tokens) per turn, so the
+local server lists only the toolsets it was started with:
+
+| Toolset | What it covers | Tools |
+|---------|----------------|-------|
+| `core` (always on) | organizations, the plan, sites and verification, and `nxis_enable_toolsets` | 9 |
+| `onboarding` | site tag, crawl, autofill, publish, the site's MCP server, action binding, discovery files, the app listing, `nxis_list_types` and `nxis_query` | 11 |
+| `agents` | hosted agents, their brand, the data processing agreement, the on-page agent, the Discord handoff | 14 |
+| `actions` | action rules and log, agent access, the bot allowlist | 6 |
+| `connections` | connections, Calendly, Zapier and MCP server connections, and their routes | 13 |
+| `studio` | testing the hosted agents | 9 |
+| `shopify` | Shopify imports | 2 |
+
+The default, `core,onboarding`, is about a quarter of the full list. `--toolsets all` lists every
+tool, as before. Name toolsets with `--toolsets` (comma-separated; `core` is added if left out) or
+`NXIS_MCP_TOOLSETS`; the flag wins. An unknown name exits `1` with the valid ones.
+
+```sh
+nxis mcp install --toolsets onboarding,agents     # written into the agent's config
+nxis mcp install --add-toolsets studio            # later: adds one, keeps the rest; idempotent
+nxis mcp install --toolsets all --force           # every tool
+```
+
+`--add-toolsets` changes the installed entry in place (for Claude Code, through `claude mcp`, at
+the scope it was installed at), keeping its command and other flags, and reports
+`already_enabled` when the server already lists them. `nxis status --json` reports the installed
+server's toolsets as `mcp_server.toolsets`.
+
+**In a running server**, `nxis_enable_toolsets` (in `core`) adds toolsets for the session: their
+tools are available right after the call, and the server tells the client its list changed (a
+client that loads tools on demand may need to search for them). A call to a
+tool outside the loaded toolsets is never run; it fails with `toolset_not_loaded`, naming the
+toolset, the call that enables it (`enable_tool`) and the command that keeps it
+(`install_command`):
+
+```json
+{ "ok": false, "reason": "toolset_not_loaded", "tool": "nxis_enable_agent", "toolset": "agents",
+  "enable_tool": { "name": "nxis_enable_toolsets", "arguments": { "toolsets": ["agents"] } },
+  "install_command": "nxis mcp install --add-toolsets agents" }
+```
+
+Toolsets only change what is listed: every step still runs from the CLI, and the confirmations
+above are the same whatever is loaded. The remote endpoint (`--remote`) lists its own tools and
+doesn't take `--toolsets` yet.
 
 ## Guided setup
 
@@ -1578,6 +1633,7 @@ for configuring a client by hand. For Claude Code, the key is briefly in the arg
 | `NXIS_NO_KEYCHAIN=1` | Store credentials in a 0600 file instead of the OS keychain |
 | `NXIS_AUTH_ISSUER` | Who `nxis login` signs in with: `nxis` (NxisAI, at the authorization service: `https://authorization.nxis.ai`, or the `--api` base URL) or `auth0`. The default is the build's; this release's is `auth0` |
 | `NXIS_RELEASES_URL` | Where `nxis update` and the installer look for releases (default `https://github.com/nxisai/cli/releases`); https only, or http to this machine |
+| `NXIS_MCP_TOOLSETS` | The toolsets `nxis mcp serve` lists when `--toolsets` isn't given, such as `core,onboarding,agents` or `all`. See [Toolsets](#toolsets) |
 | `NXIS_SITE_MCP_URL` | The site MCP endpoint that `nxis_list_types` and `nxis_query` are read from, instead of the one the provisioning endpoint reports for the site. Without it, against a stack other than production (`--api`, `NXIS_MCP_URL`) they are read from that stack's `/tenant/<site MCP host>/mcp` |
 
 `--api` and `NXIS_API` must be `https://` URLs; plain `http://` is accepted only for this machine

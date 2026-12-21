@@ -20,6 +20,8 @@
 import {
   checkProjectGit,
   detectAgent,
+  findInstalledServer,
+  updateServerArgs,
   installMcpServer,
   projectConfigTarget,
   reloadHint,
@@ -37,6 +39,8 @@ import { bool, str, type Flags } from "../args.js";
 import { CliError, failed } from "../errors.js";
 import { bold, dim } from "../output.js";
 import { localServerEntry, type SelfLocation } from "../self.js";
+import { DEFAULT_TOOLSETS, formatToolsets, parseToolsets, TOOLSET_NAMES, type Toolset } from "../tools/toolsets.js";
+import { entryToolsets } from "./status.js";
 import { isDryRun } from "../trace.js";
 
 /** Arguments for `nxis mcp install`. */
@@ -54,14 +58,20 @@ export interface McpInstallArgs {
    * settings are not: the server reads them when it runs.
    */
   serveFlags?: string[];
+  /** `--toolsets`, read: the toolsets the installed server lists. The server's default when absent. */
+  toolsets?: Toolset[];
+  /** `--add-toolsets`, as given: toolsets to add to the installed server, keeping its others. */
+  addToolsets?: string | boolean;
   /** Where this CLI is running from, for tests. */
   self?: SelfLocation;
 }
 
 /**
  * @returns The flags of an `nxis mcp install` command line that the installed `nxis mcp serve`
- * command carries: `--org`, `--site` and `--api` with their values, and `--read-only` and
+ * command carries: `--org`, `--site` and `--api` with their values, `--toolsets` as read (so
+ * `onboarding, Agents` is written `core,onboarding,agents`), and `--read-only` and
  * `--allow-unconfirmed`, only when given.
+ * @throws CliError `invalid_toolsets` (exit 1) for an unknown toolset.
  */
 export function serveFlagsFrom(flags: Flags): string[] {
   return [
@@ -69,8 +79,16 @@ export function serveFlagsFrom(flags: Flags): string[] {
       const value = str(flags, name);
       return value ? [`--${name}`, value] : [];
     }),
+    ...(flags.has("toolsets") ? ["--toolsets", formatToolsets(parseToolsets(flags.get("toolsets")))] : []),
     ...(["read-only", "allow-unconfirmed"] as const).filter((name) => bool(flags, name)).map((name) => `--${name}`),
   ];
+}
+
+/** @returns The toolsets an install names, and whether they are the server's default. */
+function toolsetsOf(args: McpInstallArgs): { toolsets: string; toolsets_source: "flag" | "default" } {
+  return args.toolsets
+    ? { toolsets: formatToolsets(args.toolsets), toolsets_source: "flag" }
+    : { toolsets: formatToolsets(DEFAULT_TOOLSETS), toolsets_source: "default" };
 }
 
 /** Values accepted by `--agent`. */
@@ -79,7 +97,8 @@ const KNOWN_AGENTS: AgentId[] = ["claude-code", "cursor", "mcp-json"];
 /**
  * Runs `nxis mcp install`.
  *
- * @throws CliError `conflicting_flags` for `--stdio` with `--remote`; `unknown_agent`;
+ * @throws CliError `conflicting_flags` for `--stdio` with `--remote`, or `--toolsets` with
+ * `--remote`; `unknown_agent`;
  * `server_exists` without `--force`; and, for `--remote`, `mcp_json_tracked` (exit 2, before
  * minting) and whatever signing in and minting throw.
  */
@@ -88,6 +107,32 @@ export async function cmdMcpInstall(ctx: Ctx, args: McpInstallArgs): Promise<voi
     throw failed("Pick one of --stdio (the local server) and --remote.", "conflicting_flags", {
       flags: ["--stdio", "--remote"],
     });
+  }
+  if (args.addToolsets !== undefined) {
+    const others = (
+      [
+        ["--toolsets", args.toolsets],
+        ["--remote", args.remote],
+        ["--stdio", args.stdio],
+        ["--print", args.print],
+        ["--force", args.force],
+      ] as const
+    ).filter(([, given]) => given);
+    if (others.length > 0) {
+      throw failed(
+        `--add-toolsets changes the installed server and takes no ${others.map(([f]) => f).join(" or ")}.`,
+        "conflicting_flags",
+        { flags: ["--add-toolsets", ...others.map(([f]) => f)] },
+      );
+    }
+    return addToolsets(ctx, parseToolsets(args.addToolsets, "--add-toolsets"));
+  }
+  if (args.remote && args.toolsets) {
+    throw failed(
+      "--toolsets is for the local server: the remote endpoint lists its own tools. Leave out --remote, or --toolsets.",
+      "conflicting_flags",
+      { flags: ["--remote", "--toolsets"] },
+    );
   }
   if (args.remote) return installRemote(ctx, args);
   return installStdio(ctx, args);
@@ -112,7 +157,16 @@ async function installStdio(ctx: Ctx, args: McpInstallArgs): Promise<void> {
     warnings.push("No organization selected: run `nxis orgs use <id>` (or `nxis orgs create`) first.");
   }
 
-  const common = { ok: true, server: SERVER_NAME, mode: "stdio", command: entry.command, args: entry.args, source: server.source };
+  const sets = toolsetsOf(args);
+  const common = {
+    ok: true,
+    server: SERVER_NAME,
+    mode: "stdio",
+    command: entry.command,
+    args: entry.args,
+    source: server.source,
+    ...sets,
+  };
 
   if (args.print) {
     io.emit({ ...common, config: renderStdioConfig(entry) }, () => renderStdioConfig(entry));
@@ -140,11 +194,98 @@ async function installStdio(ctx: Ctx, args: McpInstallArgs): Promise<void> {
           : `Added ${bold(SERVER_NAME)} to ${result.location}`,
         dim(`  runs ${[entry.command, ...entry.args].join(" ")}`),
         dim("  no key in the config: the server uses this CLI's sign-in"),
+        dim(
+          sets.toolsets_source === "default"
+            ? `  toolsets ${sets.toolsets}, the default: --toolsets adds others, or all`
+            : `  toolsets ${sets.toolsets}`,
+        ),
         ...gitignoreLines(result),
         ...warnings.map((w) => `  ${w}`),
         ...(dryRun ? [] : ["", reloadHint(result.agent)]),
       ].join("\n"),
   );
+}
+
+/**
+ * Adds toolsets to the installed local server, keeping its others and the rest of its entry.
+ *
+ * @remarks
+ * Idempotent: when the server already lists them, nothing is written and the output says
+ * `already_enabled`. The entry is found as `nxis status` finds it (`findInstalledServer`); `core`
+ * and the server's default count as listed when the entry names no toolsets.
+ *
+ * @throws CliError `not_installed` with no entry; `conflicting_flags` for the remote endpoint;
+ * `invalid_toolsets` when the entry's own toolsets don't parse; and what `updateServerArgs` throws.
+ */
+async function addToolsets(ctx: Ctx, add: readonly Toolset[]): Promise<void> {
+  const { io } = ctx;
+  const found = findInstalledServer();
+  if (!found) {
+    // The install keeps the default toolsets too: `--toolsets` alone would replace them.
+    const toolsets = formatToolsets(TOOLSET_NAMES.filter((set) => DEFAULT_TOOLSETS.includes(set) || add.includes(set)));
+    throw failed(
+      `No ${SERVER_NAME} server is installed for this project. Run \`nxis mcp install --toolsets ${toolsets}\`.`,
+      "not_installed",
+      { toolsets },
+    );
+  }
+  if (typeof found.entry["url"] === "string") {
+    throw failed(
+      "The installed server is the remote endpoint, which lists its own tools. Install the local one with " +
+        `\`nxis mcp install --force --toolsets ${formatToolsets(add)}\`.`,
+      "conflicting_flags",
+      { location: found.location, flags: ["--add-toolsets"] },
+    );
+  }
+  const current = entryToolsets(found.entry);
+  const before = parseToolsets(current.toolsets ?? "", "the installed server's toolsets");
+  const after = TOOLSET_NAMES.filter((set) => before.includes(set) || add.includes(set));
+  const added = after.filter((set) => !before.includes(set));
+  const common = { ok: true, server: SERVER_NAME, location: found.location, previous: formatToolsets(before) };
+
+  if (added.length === 0) {
+    io.emit({ ...common, already_enabled: true, added: [], toolsets: formatToolsets(before) }, () =>
+      `${bold(SERVER_NAME)} already lists ${add.join(", ")} (toolsets ${formatToolsets(before)}). Nothing changed.`,
+    );
+    return;
+  }
+
+  const args = withToolsets(found.entry["args"], formatToolsets(after));
+  const dryRun = isDryRun();
+  if (!dryRun) updateServerArgs(found, args);
+  const agent: AgentId = found.kind === "cursor" ? "cursor" : found.kind === "project" ? "mcp-json" : "claude-code";
+  io.emit(
+    {
+      ...common,
+      already_enabled: false,
+      added,
+      toolsets: formatToolsets(after),
+      args,
+      ...(dryRun ? { dry_run: true } : {}),
+    },
+    () =>
+      [
+        `${dryRun ? "Would add" : "Added"} ${added.join(", ")} to ${bold(SERVER_NAME)} in ${found.location}${dryRun ? ". Nothing written." : ""}`,
+        dim(`  toolsets ${formatToolsets(after)}`),
+        ...(dryRun ? [] : ["", reloadHint(agent)]),
+      ].join("\n"),
+  );
+}
+
+/** @returns The server's arguments with `--toolsets` set to this value, in place of any it had. */
+export function withToolsets(args: unknown, value: string): string[] {
+  const list = Array.isArray(args) ? args.filter((a): a is string => typeof a === "string") : [];
+  const kept: string[] = [];
+  for (let i = 0; i < list.length; i++) {
+    const arg = list[i] as string;
+    if (arg === "--toolsets") {
+      i++;
+      continue;
+    }
+    if (arg.startsWith("--toolsets=")) continue;
+    kept.push(arg);
+  }
+  return [...kept, "--toolsets", value];
 }
 
 /** The output's line about `.gitignore`, when the install changed it or would. */

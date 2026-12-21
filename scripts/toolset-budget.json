@@ -1,0 +1,4 @@
+{
+  "about": "The default toolsets' tools/list size in characters. See scripts/toolset-budget.mjs.",
+  "default": 21129
+}

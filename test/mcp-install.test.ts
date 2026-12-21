@@ -26,6 +26,7 @@ import { join } from "node:path";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { claudeAddStdioArgs } from "../src/agents.js";
 import { cmdMcpInstall, type McpInstallArgs } from "../src/commands/mcp.js";
+import { cmdStatus } from "../src/commands/status.js";
 import { resolveConfig } from "../src/config.js";
 import type { Ctx } from "../src/context.js";
 import { CliError } from "../src/errors.js";
@@ -33,6 +34,8 @@ import type { Io } from "../src/output.js";
 import { isEphemeralPath, localServerEntry, packageVersion } from "../src/self.js";
 import { saveSettings } from "../src/state.js";
 import { setTrace } from "../src/trace.js";
+import { installedServer } from "../src/commands/status.js";
+import { parseToolsets } from "../src/tools/toolsets.js";
 
 const ORG = "org-test";
 const MINTED = "nxis_dev_mcp_fake_minted_key"; // gitleaks:allow
@@ -119,6 +122,7 @@ function fakeClaude(): void {
     [
       "#!/bin/sh",
       `printf '%s\\n' "$*" >> '${claudeLog}'`,
+      `pwd -P >> '${claudeLog}.cwd'`,
       `if [ "$2" = "remove" ]; then [ -f '${marker}' ] && rm '${marker}' && exit 0; exit 1; fi`,
       `if [ "$2" = "add" ]; then`,
       `  if [ -f '${marker}' ]; then echo "MCP server nxis-onboarding already exists in local config" >&2; exit 1; fi`,
@@ -274,6 +278,204 @@ describe("mcp install (stdio, the default)", () => {
   it("refuses --stdio with --remote", async () => {
     const err = await install({ stdio: true, remote: true }).catch((e: unknown) => e);
     expect((err as CliError).reason).toBe("conflicting_flags");
+  });
+});
+
+describe("mcp install --toolsets", () => {
+  const flagsOf = async (argv: string[]) => {
+    const { parseArgs } = await import("../src/args.js");
+    const { serveFlagsFrom } = await import("../src/commands/mcp.js");
+    return serveFlagsFrom(parseArgs(argv).flags);
+  };
+
+  it("writes --toolsets, as read, into the installed command, and reports them", async () => {
+    const serveFlags = await flagsOf(["mcp", "install", "--toolsets", "Agents, onboarding,agents"]);
+    expect(serveFlags).toEqual(["--toolsets", "core,onboarding,agents"]);
+    const out = await install({ agent: "mcp-json", serveFlags, toolsets: parseToolsets("agents,onboarding") });
+    const doc = JSON.parse(readFileSync(join(project, ".mcp.json"), "utf8"));
+    expect(doc.mcpServers["nxis-onboarding"]).toEqual({
+      command: join(bin, "nxis"),
+      args: ["mcp", "serve", "--toolsets", "core,onboarding,agents"],
+    });
+    expect(out).toMatchObject({ toolsets: "core,onboarding,agents", toolsets_source: "flag" });
+    expect(installedServer(project, home)).toEqual({
+      location: join(project, ".mcp.json"),
+      mode: "stdio",
+      toolsets: "core,onboarding,agents",
+      toolsets_source: "flag",
+    });
+  });
+
+  it("writes all as all, and nothing without the flag, where the server's default applies", async () => {
+    expect(await flagsOf(["mcp", "install", "--toolsets", "all"])).toEqual(["--toolsets", "all"]);
+    expect(await flagsOf(["mcp", "install"])).toEqual([]);
+    const out = await install({ agent: "mcp-json" });
+    expect(out).toMatchObject({ toolsets: "core,onboarding", toolsets_source: "default" });
+    expect(installedServer(project, home)).toMatchObject({ toolsets: "core,onboarding", toolsets_source: "default" });
+  });
+
+  it("passes --toolsets to Claude Code after `--`, and status finds it in Claude Code's config", async () => {
+    fakeClaude();
+    await install({ agent: "claude-code", serveFlags: await flagsOf(["mcp", "install", "--toolsets", "studio"]) });
+    expect(readFileSync(claudeLog, "utf8").trim()).toBe(
+      `mcp add --transport stdio --scope local nxis-onboarding -- ${join(bin, "nxis")} mcp serve --toolsets core,studio`,
+    );
+    // Where `claude mcp add --scope local` keeps it: the stand-in doesn't write it, so it is written here.
+    writeFileSync(
+      join(home, ".claude.json"),
+      JSON.stringify({
+        projects: {
+          [project]: {
+            mcpServers: {
+              "nxis-onboarding": { type: "stdio", command: join(bin, "nxis"), args: ["mcp", "serve", "--toolsets", "core,studio"] },
+            },
+          },
+        },
+      }),
+    );
+    expect(installedServer(project, home)).toEqual({
+      location: `Claude Code (local scope: ${project})`,
+      mode: "stdio",
+      toolsets: "core,studio",
+      toolsets_source: "flag",
+    });
+  });
+
+  it("reads NXIS_MCP_TOOLSETS from an entry's env, and reports a remote entry without toolsets", () => {
+    mkdirSync(join(home, ".cursor"));
+    writeFileSync(
+      join(home, ".cursor", "mcp.json"),
+      JSON.stringify({ mcpServers: { "nxis-onboarding": { command: "nxis", args: ["mcp", "serve"], env: { NXIS_MCP_TOOLSETS: "all" } } } }),
+    );
+    expect(installedServer(project, home)).toMatchObject({ mode: "stdio", toolsets: "all", toolsets_source: "env" });
+    writeFileSync(
+      join(project, ".mcp.json"),
+      JSON.stringify({ mcpServers: { "nxis-onboarding": { url: "https://example.com/mcp", headers: {} } } }),
+    );
+    expect(installedServer(project, home)).toEqual({
+      location: join(project, ".mcp.json"),
+      mode: "remote",
+      toolsets: null,
+      toolsets_source: null,
+    });
+    rmSync(join(project, ".mcp.json"));
+    rmSync(join(home, ".cursor"), { recursive: true });
+    expect(installedServer(project, home)).toBeNull();
+  });
+
+  it("rejects an unknown toolset with the valid names, before writing anything", async () => {
+    const err = await flagsOf(["mcp", "install", "--toolsets", "core,agentz"]).catch((e: unknown) => e);
+    expect(err).toBeInstanceOf(CliError);
+    expect((err as CliError).reason).toBe("invalid_toolsets");
+    expect((err as CliError).exitCode).toBe(1);
+    expect((err as CliError).message).toContain('"agentz"');
+    expect((err as CliError).message).toContain("core, onboarding, agents, actions, connections, studio, shopify, all");
+    expect(existsSync(join(project, ".mcp.json"))).toBe(false);
+  });
+
+  it("refuses --toolsets with --remote, before minting a key", async () => {
+    const err = await install({ remote: true, toolsets: parseToolsets("agents") }).catch((e: unknown) => e);
+    expect((err as CliError).reason).toBe("conflicting_flags");
+    expect(requests).toEqual([]);
+  });
+});
+
+describe("mcp install --add-toolsets", () => {
+  it("adds toolsets to a .mcp.json entry in place, keeping its other flags and fields, then reports already_enabled", async () => {
+    writeFileSync(
+      join(project, ".mcp.json"),
+      JSON.stringify({
+        mcpServers: {
+          other: { command: "other-server" },
+          "nxis-onboarding": { command: "nxis", args: ["mcp", "serve", "--org", "org-b", "--toolsets=core,studio"], env: { A: "1" } },
+        },
+      }),
+    );
+    const out = await install({ addToolsets: "agents,studio" });
+    expect(out).toMatchObject({ already_enabled: false, added: ["agents"], previous: "core,studio", toolsets: "core,agents,studio" });
+    const doc = JSON.parse(readFileSync(join(project, ".mcp.json"), "utf8"));
+    expect(doc.mcpServers).toEqual({
+      other: { command: "other-server" },
+      "nxis-onboarding": { command: "nxis", args: ["mcp", "serve", "--org", "org-b", "--toolsets", "core,agents,studio"], env: { A: "1" } },
+    });
+
+    const again = await install({ addToolsets: "agents" });
+    expect(again).toMatchObject({ already_enabled: true, added: [], toolsets: "core,agents,studio" });
+    expect(JSON.parse(readFileSync(join(project, ".mcp.json"), "utf8"))).toEqual(doc);
+  });
+
+  it("counts the default as listed when the entry names no toolsets", async () => {
+    await install({ agent: "mcp-json" });
+    expect(await install({ addToolsets: "onboarding" })).toMatchObject({ already_enabled: true, toolsets: "core,onboarding" });
+    expect(await install({ addToolsets: "all" })).toMatchObject({ added: ["agents", "actions", "connections", "studio", "shopify"], toolsets: "all" });
+    expect(await install({ addToolsets: "shopify" })).toMatchObject({ already_enabled: true, toolsets: "all" });
+  });
+
+  it("re-adds a Claude Code entry at its scope, with the same command and the new toolsets", async () => {
+    fakeClaude();
+    writeFileSync(
+      join(home, ".claude.json"),
+      JSON.stringify({
+        projects: { [project]: { mcpServers: { "nxis-onboarding": { type: "stdio", command: "/opt/nxis", args: ["mcp", "serve"], env: {} } } } },
+      }),
+    );
+    const out = await install({ addToolsets: "connections" });
+    expect(out).toMatchObject({ location: `Claude Code (local scope: ${project})`, added: ["connections"] });
+    expect(readFileSync(claudeLog, "utf8").trim().split("\n")).toEqual([
+      "mcp remove --scope local nxis-onboarding",
+      "mcp add --transport stdio --scope local nxis-onboarding -- /opt/nxis mcp serve --toolsets core,onboarding,connections",
+    ]);
+  });
+
+  it("says to install the default toolsets with the requested ones when nothing is installed", async () => {
+    const err = (await install({ addToolsets: "agents" }).catch((e: unknown) => e)) as CliError;
+    expect(err.reason).toBe("not_installed");
+    expect(err.message).toContain("`nxis mcp install --toolsets core,onboarding,agents`");
+  });
+
+  it("finds a Claude Code entry kept under the git top-level from a subdirectory, and changes it there", async () => {
+    fakeClaude();
+    execFileSync("git", ["init", "-q", project], { timeout: 10_000 });
+    const sub = join(project, "packages", "web");
+    mkdirSync(sub, { recursive: true });
+    writeFileSync(
+      join(home, ".claude.json"),
+      JSON.stringify({
+        projects: {
+          [sub]: { allowedTools: [] },
+          [project]: { mcpServers: { "nxis-onboarding": { type: "stdio", command: "/opt/nxis", args: ["mcp", "serve"], env: {} } } },
+        },
+      }),
+    );
+    process.chdir(sub);
+    expect(installedServer(sub, home)).toMatchObject({ location: `Claude Code (local scope: ${project})`, toolsets: "core,onboarding" });
+    const out = await install({ addToolsets: "agents" });
+    expect(out).toMatchObject({ location: `Claude Code (local scope: ${project})`, added: ["agents"] });
+    expect(readFileSync(claudeLog, "utf8").trim().split("\n")).toEqual([
+      "mcp remove --scope local nxis-onboarding",
+      "mcp add --transport stdio --scope local nxis-onboarding -- /opt/nxis mcp serve --toolsets core,onboarding,agents",
+    ]);
+    // Run from the folder the entry is kept under, so Claude Code changes that entry.
+    expect(readFileSync(`${claudeLog}.cwd`, "utf8").trim().split("\n")).toEqual([project, project]);
+  }, 20_000);
+
+  it("finds a Claude Code entry under a key with a trailing slash, or under a parent folder outside git", () => {
+    const entry = { mcpServers: { "nxis-onboarding": { type: "stdio", command: "/opt/nxis", args: ["mcp", "serve", "--toolsets", "all"] } } };
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ projects: { [`${project}/`]: entry } }));
+    expect(installedServer(project, home)).toMatchObject({ location: `Claude Code (local scope: ${project})`, toolsets: "all" });
+    const deep = join(project, "a", "b");
+    mkdirSync(deep, { recursive: true });
+    expect(installedServer(deep, home)).toMatchObject({ location: `Claude Code (local scope: ${project})`, toolsets: "all" });
+    writeFileSync(join(home, ".claude.json"), JSON.stringify({ projects: { [join(home, "elsewhere")]: entry } }));
+    expect(installedServer(deep, home)).toBeNull();
+  });
+
+  it("refuses with nothing installed, for the remote endpoint, and with flags it doesn't take", async () => {
+    expect(((await install({ addToolsets: "agents" }).catch((e: unknown) => e)) as CliError).reason).toBe("not_installed");
+    writeFileSync(join(project, ".mcp.json"), JSON.stringify({ mcpServers: { "nxis-onboarding": { url: "https://example.com/mcp" } } }));
+    expect(((await install({ addToolsets: "agents" }).catch((e: unknown) => e)) as CliError).reason).toBe("conflicting_flags");
+    expect(((await install({ addToolsets: "agents", force: true }).catch((e: unknown) => e)) as CliError).reason).toBe("conflicting_flags");
+    expect(((await install({ addToolsets: "agentz" }).catch((e: unknown) => e)) as CliError).reason).toBe("invalid_toolsets");
   });
 });
 
@@ -499,6 +701,45 @@ describe("localServerEntry", () => {
   it("puts nxis's own flags after `--` for Claude Code", () => {
     expect(claudeAddStdioArgs({ command: "/bin/nxis", args: ["mcp", "serve", "--org", "o"] })).toEqual([
       "mcp", "add", "--transport", "stdio", "--scope", "local", "nxis-onboarding", "--", "/bin/nxis", "mcp", "serve", "--org", "o",
+    ]);
+  });
+});
+
+describe("status reports the installed server", () => {
+  /** Runs `nxis status`, returning what it emitted and its text for a person. */
+  async function status(): Promise<{ json: Record<string, unknown>; text: string }> {
+    let json: Record<string, unknown> = {};
+    let text = "";
+    const io: Io = {
+      json: true,
+      note: () => undefined,
+      emit: (payload, human) => {
+        json = payload;
+        text = human ? human() : "";
+      },
+    };
+    await cmdStatus({ config: resolveConfig({ api: base }), io } as Ctx);
+    return { json, text };
+  }
+
+  it("says installed for a Cursor or Claude Code entry, as mcp_server does", async () => {
+    expect((await status()).json).toMatchObject({ mcp_installed: false, mcp_server: null });
+    await install({ agent: "cursor" });
+    const { json, text } = await status();
+    expect(json).toMatchObject({ mcp_installed: true, mcp_server: { location: join(home, ".cursor", "mcp.json") } });
+    expect(text).toContain(`MCP: configured in ${join(home, ".cursor", "mcp.json")}`);
+    expect(text).toContain("MCP toolsets: core,onboarding (the default)");
+  });
+
+  it("shows the MCP lines when signed out too", async () => {
+    await install({ agent: "mcp-json" });
+    delete process.env.NXIS_TOKEN;
+    const { json, text } = await status();
+    expect(json).toMatchObject({ signed_in: false, mcp_installed: true });
+    expect(text.split("\n")).toEqual([
+      "Not signed in. Run `nxis login`.",
+      `MCP: configured in ${join(project, ".mcp.json")}`,
+      "MCP toolsets: core,onboarding (the default)",
     ]);
   });
 });

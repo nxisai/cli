@@ -9,6 +9,36 @@ published under the `beta` dist-tag; a plain version, under `latest`.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-21
+
+`nxis mcp serve` now loads only the tools a session needs. It starts with `core` and `onboarding`,
+20 tools and about a quarter of the per-turn size of 0.7.0, and adds `agents`, `actions`,
+`connections`, `studio` or `shopify` when you name them with `--toolsets` or when your agent asks
+for them with `nxis_enable_toolsets`. `--toolsets all` keeps the full list.
+
+### Added
+
+- **MCP toolsets.** `nxis mcp serve` lists only the toolsets it is started with: `core` (always
+  on), `onboarding`, `agents`, `actions`, `connections`, `studio` and `shopify`, named with
+  `--toolsets` or `NXIS_MCP_TOOLSETS`. `nxis mcp install --toolsets` writes them into the agent's
+  config, and `nxis mcp install --add-toolsets` adds one to an installed server in place, keeping
+  the rest (`already_enabled` when nothing changes). `nxis status --json` reports them as
+  `mcp_server`. In a running server, `nxis_enable_toolsets` adds toolsets for the session and
+  tells the client the tool list changed. A call to a tool that isn't loaded fails with
+  `toolset_not_loaded`, naming its toolset, the call that enables it and the command that keeps it.
+  An unknown toolset exits `1` with the valid names.
+
+### Changed
+
+- **`nxis mcp serve` lists `core,onboarding` by default**: 20 tools and about 21,000 characters
+  per turn instead of 63 tools and 82,000, and shorter instructions to match. `--toolsets all`
+  lists every tool as before. Confirmations for risky calls are unchanged.
+
+### Fixed
+
+- The README said the local server lists "the same 16 tools" as the remote one; it lists more, by
+  toolset.
+
 ## [0.7.0] - 2026-12-18
 
 Decide which agents can act on your site and how, and see what they did: `nxis actions policy`

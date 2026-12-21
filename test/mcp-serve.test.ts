@@ -26,6 +26,7 @@ import { endpointKey, resolveConfig } from "../src/config.js";
 import { saveCredentials, saveProvisioningKey } from "../src/credentials.js";
 import { saveSettings } from "../src/state.js";
 import { annotationsOf, TOOLS } from "../src/tools/index.js";
+import { toolsIn } from "../src/tools/toolsets.js";
 
 const ORG = "org-test";
 const KEY = "nxis_dev_mcp_fake_stored_key"; // gitleaks:allow
@@ -245,8 +246,8 @@ function expectOnlyFrames(stdout: string): void {
 }
 
 describe("nxis mcp serve", () => {
-  it("lists all 63 tools with the server's names and schemas, and their annotations", async () => {
-    const s = await serve();
+  it("lists all 63 tools with --toolsets all, with the server's names and schemas, and their annotations", async () => {
+    const s = await serve({ args: ["--toolsets", "all"] });
     try {
       expect(s.client.getServerVersion()?.name).toBe("nxis-onboarding");
       expect(s.client.getInstructions()).toMatch(/nxis_create_site[\s\S]*nxis_verify_site[\s\S]*nxis_bulk_autofill/);
@@ -267,6 +268,56 @@ describe("nxis mcp serve", () => {
       await s.close();
     }
     expectOnlyFrames(s.stdout());
+  });
+
+  it("lists the default toolsets, core and onboarding, when none are named, and says so in its log", async () => {
+    const s = await serve();
+    try {
+      const { tools } = await s.client.listTools();
+      expect(tools.map((t) => t.name)).toEqual([...toolsIn(["core", "onboarding"]).map((t) => t.name), "nxis_enable_toolsets"]);
+      expect(s.client.getInstructions()).toContain("Not loaded: agents");
+      const refused = (await s.client.callTool({ name: "nxis_studio_start", arguments: {} })) as CallToolResult;
+      expect(refused.isError).toBe(true);
+      expect(body(refused)).toMatchObject({ reason: "toolset_not_loaded", toolset: "studio", toolsets: "core,onboarding,studio" });
+    } finally {
+      await s.close();
+    }
+    expect(s.stderr()).toContain("20 tools (toolsets core,onboarding) on stdio");
+    expect(fake.seen.filter((x) => x.method === "tools/call")).toEqual([]);
+    expectOnlyFrames(s.stdout());
+  });
+
+  it("takes the toolsets from NXIS_MCP_TOOLSETS, and --toolsets over it", async () => {
+    const fromEnv = await serve({ env: { NXIS_MCP_TOOLSETS: "shopify" } });
+    try {
+      const { tools } = await fromEnv.client.listTools();
+      expect(tools.map((t) => t.name)).toEqual([...toolsIn(["core", "shopify"]).map((t) => t.name), "nxis_enable_toolsets"]);
+    } finally {
+      await fromEnv.close();
+    }
+    const fromFlag = await serve({ args: ["--toolsets", "all"], env: { NXIS_MCP_TOOLSETS: "shopify" } });
+    try {
+      expect((await fromFlag.client.listTools()).tools).toHaveLength(63);
+    } finally {
+      await fromFlag.close();
+    }
+  });
+
+  it("exits 1 for an unknown toolset, with the valid names, and writes nothing to stdout", () => {
+    let error: { status?: number; stdout?: string; stderr?: string } = {};
+    try {
+      execFileSync(process.execPath, [cli, "mcp", "serve", "--toolsets", "core,agentz", "--json"], {
+        env: { HOME: dir, XDG_CONFIG_HOME: dir, NXIS_NO_KEYCHAIN: "1", PATH: process.env.PATH ?? "" },
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (err) {
+      error = err as typeof error;
+    }
+    expect(error.status).toBe(1);
+    const out = `${error.stdout ?? ""}${error.stderr ?? ""}`;
+    expect(out).toContain("invalid_toolsets");
+    expect(out).toContain("core, onboarding, agents, actions, connections, studio, shopify, all");
   });
 
   it("runs a read and a write on one provisioning connection, with the stored key", async () => {

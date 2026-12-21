@@ -102,8 +102,8 @@ export const COMMAND_FLAGS: Readonly<Record<string, CommandSpec>> = {
   "keys list": { flags: ["all"] },
   "keys revoke": { flags: [] },
 
-  "mcp install": { flags: ["agent", "stdio", "remote", "force", "print", "read-only", "allow-unconfirmed"] },
-  "mcp serve": { flags: ["read-only", "allow-unconfirmed"] },
+  "mcp install": { flags: ["agent", "stdio", "remote", "force", "print", "read-only", "allow-unconfirmed", "toolsets", "add-toolsets"] },
+  "mcp serve": { flags: ["read-only", "allow-unconfirmed", "toolsets"] },
   "mcp public": { flags: [] },
   "mcp settings": { flags: ["set"] },
 

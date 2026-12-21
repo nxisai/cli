@@ -17,6 +17,7 @@ import { cmdOrgsCreate, cmdOrgsList, cmdOrgsUpdate, cmdOrgsUse } from "./command
 import { cmdSubscribe } from "./commands/subscribe.js";
 import { cmdCredits, cmdCreditsBuy, cmdCreditsPacks } from "./commands/credits.js";
 import { cmdMcpInstall, serveFlagsFrom } from "./commands/mcp.js";
+import { parseToolsets } from "./tools/toolsets.js";
 import { mcpSiteCommand } from "./commands/mcp-site.js";
 import { cmdActionsBind, cmdActionsSignatures, cmdActionsSwitch } from "./commands/actions.js";
 import { cmdActionsAgentAccess, cmdActionsAgents, cmdActionsLog, cmdActionsPolicy, cmdActionsPolicySet } from "./commands/action-policy.js";
@@ -191,7 +192,12 @@ export async function main(argv: string[], retried = false): Promise<number> {
         if (sub === "serve") {
           // Loaded here, so other commands don't load the MCP server.
           const { cmdMcpServe } = await import("./commands/mcp-serve.js");
-          await cmdMcpServe(ctx, { readOnly: bool(flags, "read-only"), allowUnconfirmed: bool(flags, "allow-unconfirmed") });
+          const { resolveToolsets } = await import("./tools/toolsets.js");
+          await cmdMcpServe(ctx, {
+            readOnly: bool(flags, "read-only"),
+            allowUnconfirmed: bool(flags, "allow-unconfirmed"),
+            toolsets: resolveToolsets(flags.get("toolsets")).toolsets,
+          });
           break;
         }
         if (await mcpSiteCommand(ctx, sub, third, flags)) break;
@@ -204,6 +210,8 @@ export async function main(argv: string[], retried = false): Promise<number> {
           print: bool(flags, "print"),
           stdio: bool(flags, "stdio"),
           remote: bool(flags, "remote"),
+          ...(flags.has("toolsets") ? { toolsets: parseToolsets(flags.get("toolsets")) } : {}),
+          ...(flags.has("add-toolsets") ? { addToolsets: flags.get("add-toolsets") as string | boolean } : {}),
           // Only what was given on this command line: saved settings are read when the server runs.
           serveFlags: serveFlagsFrom(flags),
         });
