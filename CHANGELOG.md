@@ -9,6 +9,25 @@ published under the `beta` dist-tag; a plain version, under `latest`.
 
 ## [Unreleased]
 
+## [0.9.1] - 2026-12-24
+
+`nxis signup` now takes a new user from sign-in to a plan without stopping, and the docs are
+reorganized around what you want to do.
+
+### Changed
+
+- **`nxis signup` asks what to call your organization** when you don't have one and didn't pass
+  `--name`. Before, it stopped and named another command to run. With `--json`, or with no terminal,
+  it still stops with `org_name_required`.
+- **A shorter README.** It covers installing, a quick start and where to go next. Task guides and the
+  full reference, with every command, option and error, are at
+  [nxis.ai/docs](https://nxis.ai/docs/developers/automation/cli/).
+
+### Fixed
+
+- `nxis signup --name … --json` printed two JSON objects when it created an organization. It prints
+  one.
+
 ## [0.9.0] - 2026-12-23
 
 Run AI-readiness audits and save their reports from the command line or your agent, see and end

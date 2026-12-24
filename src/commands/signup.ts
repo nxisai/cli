@@ -16,12 +16,15 @@ import { listTiers, sellableTiers, getSubscription, LIVE_STATUSES } from "../api
 import type { Ctx } from "../context.js";
 import { currentOrg } from "../context.js";
 import { needsUser } from "../errors.js";
-import { formatCredits, formatInterval, formatPrice } from "../output.js";
+import { formatCredits, formatInterval, formatPrice, plainText } from "../output.js";
 import { accountIdFromClaims, decodeJwt } from "../tokens.js";
 import { updateSettings } from "../state.js";
-import { cmdOrgsCreate } from "./orgs.js";
+import { orgsCreateOp } from "./orgs.js";
 import { guideOf } from "../guide.js";
 import { guidedPlan } from "../guided/plan.js";
+
+/** The longest organization name asked for on a terminal. */
+const MAX_ORG_NAME = 100;
 
 /** Arguments for `nxis signup`. */
 export interface SignupArgs {
@@ -34,8 +37,9 @@ export interface SignupArgs {
  * Runs `nxis signup`.
  *
  * @remarks
- * An existing organization is reused rather than creating another. An organization already on
- * a plan only needs `mcp install`. Otherwise, on a terminal, it offers the plans to choose from
+ * An existing organization is reused rather than creating another. With none and no `--name`, a
+ * terminal asks what to call it; anywhere else it stops with `org_name_required`. An organization
+ * already on a plan only needs `mcp install`. Otherwise, on a terminal, it offers the plans to choose from
  * (price, interval and credit grant) and subscribes to the one chosen; anywhere else, or when
  * none is chosen, it stops with `choose_plan` and three options:
  * the free plan, the free plan plus a credit top-up (two commands, because a top-up needs an
@@ -65,17 +69,14 @@ export async function cmdSignup(ctx: Ctx, args: SignupArgs): Promise<void> {
     if (first) {
       orgId = first.id;
       updateSettings({ activeOrg: first.id });
-    } else if (args.name) {
-      await cmdOrgsCreate(ctx, {
-        name: args.name,
+    } else {
+      const created = await orgsCreateOp(ctx, {
+        name: args.name?.trim() || (await askOrgName(ctx)),
         ...(args.website ? { website: args.website } : {}),
       });
-      orgId = currentOrg(ctx);
-    } else {
-      throw needsUser(
-        "What should the organization be called? Run `nxis orgs create --name \"Your Company\"`.",
-        "org_name_required",
-      );
+      orgId = created.org_id;
+      // A note, not a result: signup prints one result, at the end.
+      io.note(`Created ${plainText(created.name ?? created.org_id)} (${created.org_id}).`);
     }
   }
 
@@ -142,4 +143,25 @@ export async function cmdSignup(ctx: Ctx, args: SignupArgs): Promise<void> {
     throw needsUser("No plan was chosen; nothing changed. Pick one to continue.", "choose_plan", choosePlan);
   }
   throw needsUser("Pick a plan to continue.", "choose_plan", choosePlan);
+}
+
+/**
+ * Asks what to call the new organization.
+ *
+ * @throws CliError `org_name_required` (exit 2) when nobody can answer, or nothing was typed.
+ */
+async function askOrgName(ctx: Ctx): Promise<string> {
+  const guide = guideOf(ctx);
+  if (guide.interactive) {
+    const answer = await guide.text({
+      message: "What should your organization be called? Your company's name works well.",
+      title: "Name",
+      maxLength: MAX_ORG_NAME,
+    });
+    if (answer.ok) return answer.value;
+  }
+  throw needsUser(
+    'Your organization needs a name. Run `nxis signup --name "Your Company"`.',
+    "org_name_required",
+  );
 }

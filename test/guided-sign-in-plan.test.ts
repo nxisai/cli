@@ -268,6 +268,60 @@ describe("choosing a plan through nxis mcp serve", () => {
   });
 });
 
+describe("naming the organization at signup", () => {
+  /** An account with no organization yet; what is created is `org-test`. */
+  function newAccount(): void {
+    billing();
+    fake.accounts = (req) =>
+      req.method === "POST"
+        ? { status: 200, body: { _id: { value: ORG }, name: (req.body as { organization?: { name?: string } }).organization?.name } }
+        : { status: 200, body: { organizations: [] } };
+  }
+  const created = () => fake.accountsCalls.filter((c) => c.method === "POST");
+  /** A run with no organization chosen, as a new user's is. */
+  function newUser(guide: ReturnType<typeof terminalGuide>) {
+    const run = capture({ guide });
+    delete run.ctx.orgOverride;
+    return run;
+  }
+
+  beforeEach(() => {
+    signIn();
+    newAccount();
+  });
+
+  it("asks for the name on a terminal, creates the organization, then offers the plans", async () => {
+    const t = scriptedTerminal(["  Example Outfitters ", "1"]);
+    const { ctx, out } = newUser(t.guide);
+    await cmdSignup(ctx, {});
+    expect(t.written()).toContain("What should your organization be called?");
+    expect(created()).toHaveLength(1);
+    expect(JSON.stringify(created()[0]?.body)).toContain('"name":"Example Outfitters"');
+    expect(out.json).toMatchObject({ ok: true, tier: "FREE", next: "mcp install" });
+  });
+
+  it("doesn't ask when --name says it, and prints one result", async () => {
+    const t = scriptedTerminal(["1"]);
+    const { ctx } = newUser(t.guide);
+    const emit = vi.spyOn(ctx.io, "emit");
+    await cmdSignup(ctx, { name: "Example Outfitters" });
+    expect(t.written()).not.toContain("What should your organization be called?");
+    expect(created()).toHaveLength(1);
+    expect(emit).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates nothing without a name: Enter on a terminal, or nobody to ask", async () => {
+    for (const guide of [scriptedTerminal([""]).guide, terminalGuide({ json: true })]) {
+      await expect(cmdSignup(newUser(guide).ctx, {})).rejects.toMatchObject({
+        reason: "org_name_required",
+        exitCode: 2,
+        message: expect.stringContaining("nxis signup --name"),
+      });
+    }
+    expect(created()).toHaveLength(0);
+  });
+});
+
 describe("choosing a plan on a terminal", () => {
   beforeEach(signIn);
 
