@@ -43,8 +43,15 @@ export interface InstallResult {
   warnings: string[];
 }
 
-/** A remote MCP server entry in an `mcpServers` config block: a URL and the key header. */
+/**
+ * A remote MCP server entry in an `mcpServers` config block: a URL and the key header.
+ *
+ * @remarks
+ * Claude Code skips a `.mcp.json` entry that has a `url` and no `type`, so everything but Cursor's
+ * own file says `type: "http"`. Cursor reads the transport from the `url`.
+ */
 export interface RemoteServerEntry {
+  type?: "http";
   url: string;
   headers: Record<string, string>;
 }
@@ -63,6 +70,12 @@ export interface StdioServerEntry {
 
 /** One MCP server entry in an `mcpServers` config block. */
 export type McpServerEntry = RemoteServerEntry | StdioServerEntry;
+
+/** @returns The remote entry for this agent's config, or for a config set up by hand without one. */
+function remoteEntry(url: string, apiKey: string, agent?: AgentId): RemoteServerEntry {
+  const entry = { url, headers: { "nxis-api-key": apiKey } };
+  return agent === "cursor" ? entry : { type: "http", ...entry };
+}
 
 /** @returns True when the command is on the PATH. */
 function hasCommand(cmd: string): boolean {
@@ -345,7 +358,7 @@ export function installMcpServer(
   const stdio = "command" in opts;
   const entry: McpServerEntry = stdio
     ? { command: opts.command, args: [...opts.args] }
-    : { url: opts.url, headers: { "nxis-api-key": opts.apiKey } };
+    : remoteEntry(opts.url, opts.apiKey, agent);
   const noGit = { gitignored: null, gitignore: null, warnings: [] };
 
   if (agent === "claude-code" && hasCommand("claude")) {
@@ -415,11 +428,7 @@ export function projectConfigTarget(agent: AgentId): string | null {
 
 /** What to hand someone who asked for `--print` instead of an install. */
 export function renderManualConfig(url: string, apiKey: string): string {
-  return JSON.stringify(
-    { mcpServers: { [SERVER_NAME]: { url, headers: { "nxis-api-key": apiKey } } } },
-    null,
-    2,
-  );
+  return JSON.stringify({ mcpServers: { [SERVER_NAME]: remoteEntry(url, apiKey) } }, null, 2);
 }
 
 /** What to hand someone who asked for `--print` with the local server. */

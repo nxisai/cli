@@ -485,6 +485,7 @@ describe("mcp install --remote", () => {
     expect(requests).toEqual([`POST /v1/organizations/${ORG}/apikeys`]);
     const doc = JSON.parse(readFileSync(join(project, ".mcp.json"), "utf8"));
     expect(doc.mcpServers["nxis-onboarding"]).toEqual({
+      type: "http",
       url: `${base}/v1/organizations/${ORG}/mcp`,
       headers: { "nxis-api-key": MINTED },
     });
@@ -493,6 +494,32 @@ describe("mcp install --remote", () => {
     expect(JSON.stringify(out)).not.toContain(MINTED);
   });
 
+  it("names the transport in --print, which Claude Code needs too", async () => {
+    const out = (await install({ agent: "mcp-json", remote: true, print: true })) as unknown as { config: string };
+    expect(JSON.parse(out.config).mcpServers["nxis-onboarding"]).toEqual({
+      type: "http",
+      url: `${base}/v1/organizations/${ORG}/mcp`,
+      headers: { "nxis-api-key": MINTED },
+    });
+  });
+
+  it("repairs an entry written without a transport, with --force", async () => {
+    const url = `${base}/v1/organizations/${ORG}/mcp`;
+    const old = { url, headers: { "nxis-api-key": "old" } };
+    writeFileSync(join(project, ".mcp.json"), JSON.stringify({ mcpServers: { "nxis-onboarding": old } }));
+    await install({ agent: "mcp-json", remote: true, force: true });
+    const doc = JSON.parse(readFileSync(join(project, ".mcp.json"), "utf8"));
+    expect(doc.mcpServers["nxis-onboarding"]).toEqual({ type: "http", url, headers: { "nxis-api-key": MINTED } });
+  });
+
+  it("leaves the transport out of Cursor's config, which goes by the URL", async () => {
+    await install({ agent: "cursor", remote: true });
+    const doc = JSON.parse(readFileSync(join(home, ".cursor", "mcp.json"), "utf8"));
+    expect(doc.mcpServers["nxis-onboarding"]).toEqual({
+      url: `${base}/v1/organizations/${ORG}/mcp`,
+      headers: { "nxis-api-key": MINTED },
+    });
+  });
 });
 
 describe("mcp install keeps a project .mcp.json out of git", () => {

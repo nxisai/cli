@@ -210,5 +210,103 @@ export const actionLog = defineTool<ActionLogResult>()({
   hints: { openWorld: false },
 });
 
+/** A standing permission: an agent may do these actions for the person without asking them first, until `expires_at`. */
+export interface StandingPermission extends Open {
+  grant_id?: string;
+  site?: string;
+  person?: string;
+  agent?: string;
+  agent_name?: string | null;
+  actions?: string[];
+  fields?: string[];
+  status?: string;
+  key_method?: string | null;
+  created_at?: string | null;
+  expires_at?: string | null;
+  revoked_at?: string | null;
+  revoked_by?: string | null;
+}
+
+/** `nxis_standing_permissions`. */
+export interface StandingPermissionsResult extends Open {
+  site?: string | null;
+  include_ended?: boolean;
+  permissions?: StandingPermission[];
+}
+
+/** `nxis_revoke_standing_permission`. */
+export interface RevokeStandingPermissionResult extends Open {
+  permission?: StandingPermission;
+}
+
+export const standingPermissions = defineTool<StandingPermissionsResult>()({
+  name: "nxis_standing_permissions",
+  description:
+    "List the standing permissions people have given agents at your business: an agent may do these actions for " +
+    "that person without asking them first, until the date shown. Each has its grant_id, the site, the person (the " +
+    "business's own id for them, as in nxis_action_log), the agent and its name, the actions, the personal details " +
+    "it may share, how the agent proves its key, and its status (active, expired or revoked). Active ones only, " +
+    "unless include_ended is true. Pass site for one site. Revoke one with nxis_revoke_standing_permission. Read-only.",
+  input: z.strictObject({
+    site: z.string().describe("Site id. Omit for every site.").optional(),
+    include_ended: z.boolean().describe("Also list revoked and expired ones.").optional(),
+    limit: z.number().int().min(1).max(500).describe("At most this many. Default 100.").optional(),
+  }),
+  surface: "provisioning",
+  takesSite: true,
+  readOnly: true,
+  hints: { openWorld: false },
+});
+
+export const revokeStandingPermission = defineTool<RevokeStandingPermissionResult>()({
+  name: "nxis_revoke_standing_permission",
+  description:
+    "Revoke a standing permission now, by its grant_id from nxis_standing_permissions. The agent can no longer act " +
+    "for that person without asking them first; its refresh token for the permission stops working at once, and " +
+    "an access token it already holds expires within the hour. Revoking one that has already ended changes nothing.",
+  input: z.strictObject({
+    grant_id: z.string().describe("The permission's grant_id, such as sp_..."),
+  }),
+  surface: "provisioning",
+  takesSite: false,
+  readOnly: false,
+  hints: { openWorld: false, destructive: true, idempotent: true },
+});
+
+/** `nxis_revoke_visitor`. */
+export interface RevokeVisitorResult extends Open {
+  site?: string | null;
+  person?: string;
+  /** How many consents ended: one per agent. 0: there was nothing to end. */
+  revoked?: number;
+  agents?: string[];
+  sites?: string[];
+  /** What it means for the person, in a sentence. */
+  means?: string;
+}
+
+export const revokeVisitor = defineTool<RevokeVisitorResult>()({
+  name: "nxis_revoke_visitor",
+  description:
+    "End a person's consent at the business, so agents can no longer act for them here until they allow it again. " +
+    "person is the id nxis_action_log shows for them (an id for this business only). With agent (a host such as " +
+    "claude.ai, or a client's URL), only that agent's consent ends; without it, every agent's does. The answer " +
+    "lists the agents and sites whose consent ended; revoked 0 means there was nothing to end. Access already " +
+    "granted ends within about an hour. Consent covers the whole business, so a connection allowed to manage only " +
+    "some of its sites can't end it. This can't be undone by the owner: only the person can allow it again.",
+  input: z.strictObject({
+    site,
+    person: z.string().describe("The person's id, as nxis_action_log shows it"),
+    agent: z
+      .string()
+      .describe("Only this agent's consent: a host such as claude.ai, or a client's URL. Omit for every agent.")
+      .optional(),
+  }),
+  surface: "provisioning",
+  takesSite: true,
+  readOnly: false,
+  hints: { destructive: true, idempotent: true, openWorld: false },
+});
+
 /** The owner's agent action tools, in the order the commands list them. */
-export const ACTION_POLICY_TOOLS = [actionPolicy, setActionPolicy, actionLog] as const;
+export const ACTION_POLICY_TOOLS = [actionPolicy, setActionPolicy, actionLog, standingPermissions, revokeStandingPermission, revokeVisitor] as const;

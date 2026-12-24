@@ -1,5 +1,6 @@
 /**
- * `nxis actions policy [set]`, `nxis actions agents [allow|block|forget]` and `nxis actions log`,
+ * `nxis actions policy [set]`, `nxis actions agents [allow|block|forget]`, `nxis actions log` and
+ * `nxis actions permissions [revoke]`, `nxis actions revoke`,
  * against the in-process provisioning endpoint. Its tools answer as the server does, from a small
  * model of the site's rules and agents list.
  */
@@ -10,8 +11,11 @@ import {
   cmdActionsAgentAccess,
   cmdActionsAgents,
   cmdActionsLog,
+  cmdActionsPermissionRevoke,
+  cmdActionsPermissions,
   cmdActionsPolicy,
   cmdActionsPolicySet,
+  cmdActionsRevoke,
 } from "../src/commands/action-policy.js";
 import { CliError, ExitCode } from "../src/errors.js";
 import type { Asker } from "../src/prompt.js";
@@ -325,5 +329,173 @@ describe("actions log", () => {
     const { ctx, out } = capture();
     await cmdActionsLog(ctx, flags());
     expect(out.json).toMatchObject({ ok: true });
+  });
+});
+
+describe("actions permissions", () => {
+  const permission = {
+    grant_id: "sp_Qx7aZ1bC2dE3fG4hI5jK6w",
+    site: "thistlerow.mcp.nxis.ai",
+    person: "pw-1",
+    agent: "https://claude.ai/oauth/cimd.json",
+    agent_name: "Claude",
+    actions: ["ScheduleAction"],
+    fields: ["name"],
+    status: "active",
+    key_method: "dpop",
+    created_at: "2026-12-05T10:00:00Z",
+    expires_at: "2027-03-05T10:00:00Z",
+    revoked_at: null,
+    revoked_by: null,
+  };
+
+  it("lists the site's active standing permissions; --all adds ended ones; --json is the tool's answer", async () => {
+    fake.responses["nxis_standing_permissions"] = (a) => ({ site: a["site"], include_ended: a["include_ended"] ?? false, permissions: [permission] });
+    const { ctx, out } = capture();
+    await cmdActionsPermissions(ctx, flags());
+    expect(toolCalls()[0]?.args).toEqual({ site: "site-1" });
+    expect(out.json).toMatchObject({ ok: true, site: "site-1", permissions: [{ grant_id: permission.grant_id, person: "pw-1" }] });
+    expect(out.text).toContain("Standing permissions on site-1 (active)");
+    expect(out.text).toMatch(/sp_Qx7aZ1bC2dE3fG4hI5jK6w\s+pw-1\s+Claude\s+ScheduleAction\s+2027-03-05\s+active\s+dpop/);
+    await cmdActionsPermissions(ctx, flags("--all"));
+    expect(toolCalls()[1]?.args).toEqual({ site: "site-1", include_ended: true });
+  });
+
+  it("says when there are none", async () => {
+    fake.responses["nxis_standing_permissions"] = () => ({ site: "site-1", include_ended: false, permissions: [] });
+    const { ctx, out } = capture();
+    await cmdActionsPermissions(ctx, flags());
+    expect(out.text).toContain("None.");
+  });
+
+  it("revoke ends one by its grant id, without asking", async () => {
+    fake.responses["nxis_revoke_standing_permission"] = (a) => ({
+      ok: true,
+      permission: { ...permission, grant_id: a["grant_id"], status: "revoked", revoked_by: "owner", revoked_at: "2026-12-20T10:00:00Z" },
+    });
+    const { ctx, out } = capture();
+    await cmdActionsPermissionRevoke(ctx, permission.grant_id);
+    expect(toolCalls()[0]?.args).toEqual({ grant_id: permission.grant_id });
+    expect(out.json).toMatchObject({ ok: true, permission: { status: "revoked", revoked_by: "owner" } });
+    expect(out.text).toContain(`Revoked ${permission.grant_id}. Claude now asks the person before acting for them.`);
+  });
+
+  it("revoke: no id is invalid_input; an id the organization doesn't have exits 2", async () => {
+    const { ctx } = capture();
+    expect((await caught(() => cmdActionsPermissionRevoke(ctx, undefined))).details["field"]).toBe("grant_id");
+    expect(toolCalls()).toEqual([]);
+    fake.errors["nxis_revoke_standing_permission"] = JSON.stringify({
+      ok: false,
+      reason: "permission_not_found",
+      message: "No standing permission with that id in this organization.",
+    });
+    const err = await caught(() => cmdActionsPermissionRevoke(ctx, "sp_nothereatallxx"));
+    expect(err.reason).toBe("permission_not_found");
+    expect(err.exitCode).toBe(2);
+  });
+});
+
+describe("actions revoke", () => {
+  beforeEach(() => {
+    fake.responses["nxis_revoke_visitor"] = (a) =>
+      a["person"] === "pw-1"
+        ? {
+            site: a["site"],
+            person: "pw-1",
+            revoked: a["agent"] ? 1 : 2,
+            agents: a["agent"] ? ["https://claude.ai/oauth"] : ["https://chatgpt.com/oauth", "https://claude.ai/oauth"],
+            sites: ["acme.mcp.nxis.ai"],
+            means: "The consent ended.",
+          }
+        : { site: a["site"], person: a["person"], revoked: 0, agents: [], sites: [], means: "Nothing to end." };
+  });
+
+  it("asks, then ends every agent's consent with nxis_revoke_visitor, and --json is the tool's answer", async () => {
+    let asked = "";
+    const asker: Asker = { interactive: true, confirm: async (q) => ((asked = q), true) };
+    const { ctx, out } = capture();
+    await cmdActionsRevoke(ctx, { person: " pw-1 ", asker });
+    expect(asked).toBe("End every agent's consent for pw-1?");
+    expect(toolCalls()).toEqual([{ endpoint: "provisioning", tool: "nxis_revoke_visitor", args: { site: "site-1", person: "pw-1" }, key: KEY }]);
+    expect(out.json).toEqual({
+      ok: true,
+      site: "site-1",
+      person: "pw-1",
+      revoked: 2,
+      agents: ["https://chatgpt.com/oauth", "https://claude.ai/oauth"],
+      sites: ["acme.mcp.nxis.ai"],
+      means: "The consent ended.",
+    });
+    expect(out.text).toContain("Ended 2 agents' consent for pw-1.");
+    expect(out.text).toContain("  https://claude.ai/oauth");
+  });
+
+  it("--agent ends only that agent's; --yes doesn't ask", async () => {
+    const { ctx, out } = capture();
+    await cmdActionsRevoke(ctx, { person: "pw-1", agent: "claude.ai", yes: true, asker: nobody });
+    expect(toolCalls()[0]?.args).toEqual({ site: "site-1", person: "pw-1", agent: "claude.ai" });
+    expect(out.text).toContain("Ended 1 agent's consent for pw-1.");
+  });
+
+  it("nothing to end is an answer, not an error", async () => {
+    const { ctx, out } = capture();
+    await cmdActionsRevoke(ctx, { person: "pw-9", yes: true });
+    expect(out.json).toMatchObject({ ok: true, revoked: 0 });
+    expect(out.text).toContain("Nothing to end: pw-9 hasn't allowed any agent to act for them at this business.");
+  });
+
+  it("without a terminal it stops for a yes (exit 2), and a no changes nothing", async () => {
+    const { ctx } = capture();
+    const stopped = await caught(() => cmdActionsRevoke(ctx, { person: "pw-1", asker: nobody }));
+    expect(stopped.reason).toBe("confirmation_required");
+    expect(stopped.exitCode).toBe(ExitCode.NEEDS_USER);
+    const cancelled = await caught(() => cmdActionsRevoke(ctx, { person: "pw-1", asker: no }));
+    expect(cancelled.reason).toBe("cancelled");
+    expect(toolCalls()).toEqual([]);
+  });
+
+  it("refuses a missing or malformed id, or a bad --agent, before sending (exit 1)", async () => {
+    const { ctx } = capture();
+    for (const args of [{}, { person: " " }, { person: "pw 1" }, { person: "pw-1", agent: " " }, { person: "pw-1", agent: "a b" }]) {
+      const err = await caught(() => cmdActionsRevoke(ctx, { ...args, yes: true }));
+      expect(err.reason).toBe("invalid_input");
+      expect(err.exitCode).toBe(ExitCode.ERROR);
+    }
+    expect(toolCalls()).toEqual([]);
+  });
+
+  it("the server's refusal is the caller's to fix (exit 1)", async () => {
+    fake.errors["nxis_revoke_visitor"] = JSON.stringify({ ok: false, reason: "invalid_input", message: "person isn't an id from the activity" });
+    const { ctx } = capture();
+    const err = await caught(() => cmdActionsRevoke(ctx, { person: "pw-1", yes: true }));
+    expect(err.reason).toBe("invalid_input");
+    expect(err.exitCode).toBe(ExitCode.ERROR);
+  });
+
+  it("a connection allowed only some of the business's sites is refused with the server's words (exit 1)", async () => {
+    const said =
+      "A person's consent covers your whole business, and this connection can only manage some of its sites, so it " +
+      "can't end it. Connect again and allow every site in this business, or use the business's API key.";
+    fake.errors["nxis_revoke_visitor"] = JSON.stringify({ ok: false, reason: "not_allowed", message: said });
+    const { ctx } = capture();
+    const err = await caught(() => cmdActionsRevoke(ctx, { person: "pw-1", yes: true }));
+    expect(err.exitCode).toBe(ExitCode.ERROR);
+    expect(err.message).toBe(said);
+    expect(err.details["tool_error"]).toMatchObject({ reason: "not_allowed" });
+  });
+
+  it("says access already granted ends within about an hour", async () => {
+    const { ctx, out } = capture();
+    await cmdActionsRevoke(ctx, { person: "pw-1", yes: true });
+    expect(out.text).toContain("Access already granted ends within about an hour.");
+  });
+
+  it("under --dry-run nothing is asked or sent", async () => {
+    setTrace({ verbose: false, dryRun: true });
+    const { ctx } = capture();
+    const err = await caught(() => cmdActionsRevoke(ctx, { person: "pw-1", asker: nobody }));
+    expect(err.reason).toBe("dry_run");
+    expect(err.exitCode).toBe(ExitCode.OK);
+    expect(toolCalls()).toEqual([]);
   });
 });

@@ -34,6 +34,8 @@
  *   cap). It is previewed first; a change that only tightens isn't asked about.
  * - `nxis_agent_access` allowing an agent, or forgetting one that is blocked (which lifts the
  *   block). Blocking isn't asked about: it is the safe direction.
+ * - `nxis_revoke_visitor`: a person's consent at the business ends, and only that person can give it
+ *   again.
  * - `nxis_connect_discord_handoff` on a server already connected, `nxis_test_discord_handoff` and
  *   `nxis_disconnect_discord_handoff`: where visitors are handed, a message the team sees, or the
  *   handoff stopping. Connecting a server isn't asked about: the user adds the bot on Discord's
@@ -78,6 +80,7 @@ export type RiskKind =
   | "policy_loosen"
   | "access_allow"
   | "access_forget"
+  | "visitor_revoke"
   | AgentRiskKind
   | DiscordRiskKind;
 
@@ -122,6 +125,8 @@ export function riskOf(tool: Pick<ToolDef, "name">, args: Record<string, unknown
       return args["mode"] === "preview" ? null : "policy_loosen";
     case "nxis_agent_access":
       return args["access"] === "allow" ? "access_allow" : args["access"] === "forget" ? "access_forget" : null;
+    case "nxis_revoke_visitor":
+      return "visitor_revoke";
     case "nxis_enable_agent":
       return "agent_enable";
     case "nxis_configure_agent":
@@ -158,6 +163,7 @@ const TERMINAL_COMMAND: Record<RiskKind, string> = {
   policy_loosen: "nxis actions policy set",
   access_allow: "nxis actions agents allow",
   access_forget: "nxis actions agents forget",
+  visitor_revoke: "nxis actions revoke",
   agent_enable: "nxis agents enable",
   agent_configure: "nxis agents configure",
   agent_disable: "nxis agents disable",
@@ -289,6 +295,18 @@ export async function describeRisk(
     case "access_forget": {
       const prep = await preparePolicyCall(ctx, kind, args, provisioning);
       return { kind, message: prep.message(host), details: { ...base, ...prep.details } };
+    }
+    case "visitor_revoke": {
+      const person = clean(String(args["person"] ?? "")).slice(0, 256);
+      const agent = typeof args["agent"] === "string" && args["agent"].trim() ? clean(args["agent"].trim()).slice(0, 300) : null;
+      return {
+        kind,
+        message:
+          `End ${agent ? `${agent}'s consent` : "every agent's consent"} for the person ${person} at your business (${host})? ` +
+          "Agents can't act for them there until they allow it again (access already granted ends within about an hour), " +
+          "and only they can undo this.",
+        details: { ...base, person, agent },
+      };
     }
     case "app_listing":
       return {

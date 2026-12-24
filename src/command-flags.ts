@@ -114,6 +114,10 @@ export const COMMAND_FLAGS: Readonly<Record<string, CommandSpec>> = {
   "autofill status": { flags: ["batch", "wait", "recent"] },
   publish: { flags: ["type"] },
 
+  "audit run": { flags: ["url", "wait", "no-wait"] },
+  "audit status": { flags: ["wait", "no-wait"] },
+  "audit list": { flags: [] },
+  "audit report": { flags: ["latest", "pdf", "format", "paper", "out", "force", "no-wait"] },
   "shopify collections": { flags: [] },
   "shopify import plan": { flags: ["collections"] },
   "shopify import start": { flags: ["collections", "wait"] },
@@ -138,6 +142,9 @@ export const COMMAND_FLAGS: Readonly<Record<string, CommandSpec>> = {
   "actions agents forget": { flags: [] },
   "actions agents signatures": { flags: [] },
   "actions log": { flags: ["since", "agent", "outcome", "signature", "limit", "page-token"] },
+  "actions permissions": { flags: ["all"] },
+  "actions permissions revoke": { flags: [] },
+  "actions revoke": { flags: ["agent"] },
 
   connections: { flags: [], alias: "connections list" },
   "connections list": { flags: [] },

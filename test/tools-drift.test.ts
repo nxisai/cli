@@ -9,6 +9,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { z } from "zod";
+import { LOCAL_ARGUMENTS } from "../src/tools/audit.js";
 import { TOOLS, getTool, type ToolDef } from "../src/tools/index.js";
 import { schemaDiff, type JsonSchema } from "./support/schema-drift.js";
 
@@ -27,9 +28,14 @@ const fixture = JSON.parse(
   readFileSync(new URL("./fixtures/provisioning-tools.json", import.meta.url), "utf8"),
 ) as Fixture;
 
+/** Arguments the CLI answers itself and never sends, by tool: the only ones allowed beyond the server's. */
+const LOCAL_ONLY: Record<string, readonly string[]> = { nxis_audit: LOCAL_ARGUMENTS };
+
 /** @returns Our input schema as JSON Schema, the way the SDK converts it for `tools/list`. */
 function ours(tool: ToolDef): JsonSchema {
-  return z.toJSONSchema(tool.input, { io: "input", target: "draft-7" }) as JsonSchema;
+  const schema = z.toJSONSchema(tool.input, { io: "input", target: "draft-7" }) as JsonSchema;
+  for (const name of LOCAL_ONLY[tool.name] ?? []) delete schema.properties?.[name];
+  return schema;
 }
 
 /** @returns Every difference between a definition and a recorded tool. */
@@ -130,6 +136,12 @@ describe("the drift check", () => {
     const tool = getTool("nxis_verify_site") as ToolDef;
     const changed = { ...(recordedFor(tool) as RecordedTool), description: "Something else." };
     expect(drift(tool, changed)).toContain("description differs from the server's");
+  });
+});
+
+describe("the CLI's own arguments", () => {
+  it("are save_to on nxis_audit, and nothing else", () => {
+    expect(LOCAL_ONLY).toEqual({ nxis_audit: ["save_to"] });
   });
 });
 

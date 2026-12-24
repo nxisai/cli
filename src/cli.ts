@@ -20,7 +20,16 @@ import { cmdMcpInstall, serveFlagsFrom } from "./commands/mcp.js";
 import { parseToolsets } from "./tools/toolsets.js";
 import { mcpSiteCommand } from "./commands/mcp-site.js";
 import { cmdActionsBind, cmdActionsSignatures, cmdActionsSwitch } from "./commands/actions.js";
-import { cmdActionsAgentAccess, cmdActionsAgents, cmdActionsLog, cmdActionsPolicy, cmdActionsPolicySet } from "./commands/action-policy.js";
+import {
+  cmdActionsAgentAccess,
+  cmdActionsAgents,
+  cmdActionsLog,
+  cmdActionsPermissionRevoke,
+  cmdActionsPermissions,
+  cmdActionsPolicy,
+  cmdActionsPolicySet,
+  cmdActionsRevoke,
+} from "./commands/action-policy.js";
 import { gatewayBindFlags, runConnections, supportsCheckFlag } from "./commands/connections.js";
 import { cmdDiscoveryFiles } from "./commands/discovery.js";
 import { cmdBotsAllowlist, cmdBotsCheck } from "./commands/bots.js";
@@ -31,6 +40,7 @@ import { runHostedAgents } from "./commands/hosted-agents.js";
 import { runSites } from "./commands/sites.js";
 import { crawl } from "./commands/crawl.js";
 import { autofill } from "./commands/autofill.js";
+import { audit } from "./commands/audit.js";
 import { shopify } from "./commands/shopify.js";
 import { publish } from "./commands/publish.js";
 import { cmdUpdate } from "./commands/update.js";
@@ -230,6 +240,10 @@ export async function main(argv: string[], retried = false): Promise<number> {
         await publish(ctx, positional.slice(1), flags);
         break;
 
+      case "audit":
+        await audit(ctx, positional.slice(1), flags);
+        break;
+
       case "shopify":
         await shopify(ctx, positional.slice(1), flags);
         break;
@@ -274,13 +288,32 @@ export async function main(argv: string[], retried = false): Promise<number> {
           await cmdActionsLog(ctx, flags);
           break;
         }
+        if (sub === "permissions") {
+          if (third === undefined) {
+            await cmdActionsPermissions(ctx, flags);
+            break;
+          }
+          if (third !== "revoke") {
+            throw new CliError("Try `nxis actions permissions [--all]` or `nxis actions permissions revoke <grant>`.", { reason: "unknown_command" });
+          }
+          await cmdActionsPermissionRevoke(ctx, positional[3]);
+          break;
+        }
+        if (sub === "revoke") {
+          await cmdActionsRevoke(ctx, {
+            ...(third ? { person: third } : {}),
+            ...(str(flags, "agent") !== undefined ? { agent: str(flags, "agent") as string } : {}),
+            yes: bool(flags, "yes"),
+          });
+          break;
+        }
         if (sub === "route") {
           const { cmdActionsRoute } = await import("./commands/calendly.js");
           await cmdActionsRoute(ctx, third, positional[3]);
           break;
         }
         if (sub !== "bind") {
-          throw new CliError("Try `nxis actions bind <action|booking|default> …`, `nxis actions route status|test|disconnect`, `nxis actions on|off`, `nxis actions policy`, `nxis actions agents` or `nxis actions log`.", {
+          throw new CliError("Try `nxis actions bind <action|booking|default> …`, `nxis actions route status|test|disconnect`, `nxis actions on|off`, `nxis actions policy`, `nxis actions agents`, `nxis actions permissions`, `nxis actions log` or `nxis actions revoke <person-id>`.", {
             reason: "unknown_command",
           });
         }

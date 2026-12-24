@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { LOCAL_ARGUMENTS } from "../src/tools/audit.js";
 import { endpointKey, resolveConfig } from "../src/config.js";
 import type { Ctx } from "../src/context.js";
 import { saveProvisioningKey } from "../src/credentials.js";
@@ -414,6 +415,10 @@ describe("the registry", () => {
     const listed = await withProvisioning(ctx(), (client) => client.listTools());
     for (const tool of listed) {
       const recorded = fixture.provisioning.tools.find((t) => t.name === tool.name);
+      // The fake lists the CLI's own schemas, which have the arguments it answers itself.
+      if (tool.name === "nxis_audit") for (const arg of LOCAL_ARGUMENTS) delete tool.inputSchema.properties?.[arg];
+      // The fake lists the CLI's own schemas, which have the arguments it answers itself.
+      if (tool.name === "nxis_audit") for (const arg of LOCAL_ARGUMENTS) delete tool.inputSchema.properties?.[arg];
       expect(schemaDiff(tool.inputSchema as JsonSchema, recorded?.inputSchema ?? {}), tool.name).toEqual([]);
     }
     expect(listed).toHaveLength(fixture.provisioning.tools.length);

@@ -63,6 +63,20 @@ Site data
   publish [--dry-run] [--type <schema-type>] [--yes]
                              Make generated data live — asks first (--dry-run counts it)
 
+AI-readiness audits (free; they run in the background)
+  audit run [--url <url>] [--wait] [--no-wait]
+                             Check the site's discovery files, WebMCP tools, and the forms an
+                             agent could act on. Starts one audit; with one already running,
+                             shows that one instead
+  audit status [<id>] [--wait] [--no-wait]
+                             One audit (default: the newest); --wait follows it to the end
+  audit list                 The site's audits, newest first
+  audit report [<id>|--latest] [--pdf|--format pdf|json] [--out <path>] [--paper letter|a4]
+               [--force] [--no-wait]
+                             The findings of a finished audit; --pdf or --format json saves the
+                             report as a file (--out: a folder or a file name; --force replaces
+                             a file). Waits up to 90 seconds for a PDF, unless --no-wait
+
 Shopify (a store connected to the site; imports run in the background)
   shopify collections [--site <id>]
                              The store's collections, with ids, handles and product counts
@@ -134,6 +148,16 @@ Your site's MCP server, actions and discovery
                              Each agent's attempt to act: the agent, the person, the permission,
                              the outcome and the signature. --signature invalid: possible
                              impersonation
+  actions permissions [--all]
+                             What people let agents do here without asking them first, until a
+                             date: the person, the agent, the actions. --all adds ended ones
+  actions permissions revoke <grant>
+                             End a standing permission now; the agent asks the person again
+  actions revoke <person-id> [--agent <url|host>]
+                             End a person's consent at this business: agents can't act for them
+                             here until they allow it again. <person-id> is the person's id in
+                             \`actions log\`. --agent ends only that agent's. Access already
+                             granted ends within about an hour. Asks first (--yes)
   connections list           The site's connections: name, address, secret preview, who uses each
   connections create --name <name> --url <url> [--default] [--write-env <file> [--env-name <var>]]
                              A named address for agents and actions to send to; its signing
@@ -347,7 +371,7 @@ Options
   --profile <name>           A name for the environment --api points at, shown by \`nxis status\`
   --no-open                  Print payment and Discord links instead of opening a browser
   --timeout <minutes>        How long to wait for a payment (default 15), a crawl (30), a batch (60),
-                             a Shopify import (60), a Studio answer (3) or a test set's run (30)
+                             a Shopify import (60), an audit (30), a Studio answer (3) or a test set's run (30)
   --yes                      Skip the confirmation (autofill submit, publish, shopify import start and
                              cancel, agents transcripts delete, agents dpa accept, agents handoff
                              discord disconnect, studio run, studio set delete, studio save-draft,

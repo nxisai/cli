@@ -57,6 +57,7 @@ describe("the toolsets", () => {
         "nxis_bind_mcp_action",
         "nxis_aio_files",
         "nxis_list_in_app",
+        "nxis_audit",
         "nxis_list_types",
         "nxis_query",
       ],
@@ -81,6 +82,9 @@ describe("the toolsets", () => {
         "nxis_action_policy",
         "nxis_set_action_policy",
         "nxis_action_log",
+        "nxis_standing_permissions",
+        "nxis_revoke_standing_permission",
+        "nxis_revoke_visitor",
         "nxis_bot_check",
         "nxis_bot_allowlist",
       ],
@@ -247,7 +251,7 @@ describe("a server with some toolsets", () => {
     try {
       const { tools } = await s.client.listTools();
       expect(tools.map((t) => t.name)).toEqual([...toolsIn(DEFAULT_TOOLSETS).map((t) => t.name), "nxis_enable_toolsets"]);
-      expect(tools).toHaveLength(20);
+      expect(tools).toHaveLength(21);
       expect(s.client.getInstructions()).toBe(serveInstructions(DEFAULT_TOOLSETS));
     } finally {
       await s.close();

@@ -434,4 +434,29 @@ describe("agent action rules and the agents list", () => {
       "nobody.example",
     ]);
   });
+
+  it("ending a person's consent is asked about, naming the person and the agent, and a no sends nothing", async () => {
+    fake.responses["nxis_revoke_visitor"] = (a) => ({ site: a["site"], person: a["person"], revoked: 1, agents: ["https://claude.ai/oauth"], sites: [] });
+    const declined = await connect({ action: "decline" });
+    try {
+      const out = await declined.call("nxis_revoke_visitor", { person: "pw-1", agent: "claude.ai" });
+      expect(body(out)).toMatchObject({ ok: false, reason: "declined_by_user" });
+    } finally {
+      await declined.close();
+    }
+    expect(declined.asked.map((q) => q.message)).toEqual([
+      "End claude.ai's consent for the person pw-1 at your business (example.com)? Agents can't act for them there until they allow it again (access already granted ends within about an hour), and only they can undo this.",
+    ]);
+    expect(called("nxis_revoke_visitor")).toEqual([]);
+
+    const accepted = await connect(yes);
+    try {
+      const out = await accepted.call("nxis_revoke_visitor", { person: "pw-1" });
+      expect(out.isError).toBeFalsy();
+    } finally {
+      await accepted.close();
+    }
+    expect(accepted.asked[0]?.message).toContain("End every agent's consent for the person pw-1");
+    expect(called("nxis_revoke_visitor").map((c) => c.args["person"])).toEqual(["pw-1"]);
+  });
 });

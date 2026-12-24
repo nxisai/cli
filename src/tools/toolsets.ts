@@ -40,7 +40,7 @@ export const TOOLSETS: Readonly<Record<Toolset, { summary: string; tools: readon
     ],
   },
   onboarding: {
-    summary: "the site tag, crawl, autofill, publish, the MCP server, discovery files, the app listing and reads",
+    summary: "the site tag, crawl, autofill, publish, the MCP server, discovery files, the app listing, audits and reads",
     tools: [
       "nxis_site_tag",
       "nxis_crawl_sitemap",
@@ -51,6 +51,7 @@ export const TOOLSETS: Readonly<Record<Toolset, { summary: string; tools: readon
       "nxis_bind_mcp_action",
       "nxis_aio_files",
       "nxis_list_in_app",
+      "nxis_audit",
       "nxis_list_types",
       "nxis_query",
     ],
@@ -75,12 +76,15 @@ export const TOOLSETS: Readonly<Record<Toolset, { summary: string; tools: readon
     ],
   },
   actions: {
-    summary: "who may act on the site: action rules and log, agent access, the bot allowlist",
+    summary: "who may act on the site: action rules and log, agent access, standing permissions, revoking a person's consent, the bot allowlist",
     tools: [
       "nxis_agent_access",
       "nxis_action_policy",
       "nxis_set_action_policy",
       "nxis_action_log",
+      "nxis_standing_permissions",
+      "nxis_revoke_standing_permission",
+      "nxis_revoke_visitor",
       "nxis_bot_check",
       "nxis_bot_allowlist",
     ],

@@ -9,6 +9,32 @@ published under the `beta` dist-tag; a plain version, under `latest`.
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-23
+
+Run AI-readiness audits and save their reports from the command line or your agent, see and end
+what people let agents do without asking, and end a person's consent at the business.
+
+### Added
+
+- **AI-readiness audits.** `nxis audit run`, `status`, `list` and `report` check how ready the site
+  is for AI agents, free, in the background. `nxis audit report --pdf` (or `--format json`) saves
+  the report as a file, never replacing one without `--force`. `nxis mcp serve` offers the same as
+  `nxis_audit` in the `onboarding` toolset, with `save_to` to write the file itself.
+- **Standing permissions.** `nxis actions permissions [--all]` lists what people let agents do on
+  the site without asking them first, until a date, and `nxis actions permissions revoke <grant>`
+  ends one now. `nxis mcp serve` offers them as `nxis_standing_permissions` and
+  `nxis_revoke_standing_permission` in the `actions` toolset.
+- **Ending a person's consent.** `nxis actions revoke <person-id> [--agent <url|host>]` ends what a
+  person agreed to at the business, after asking you first. The id is the one `nxis actions log`
+  shows. Access already granted ends within about an hour. `nxis mcp serve` offers it as
+  `nxis_revoke_visitor` in the `actions` toolset.
+
+### Fixed
+
+- **`nxis mcp install --remote` with `.mcp.json`.** The entry now says `"type": "http"`, which Claude
+  Code needs: without it, Claude Code skipped the server and its tools never appeared. `--print`
+  says it too. If you installed this way before, run the same command again with `--force`.
+
 ## [0.8.0] - 2026-12-21
 
 `nxis mcp serve` now loads only the tools a session needs. It starts with `core` and `onboarding`,

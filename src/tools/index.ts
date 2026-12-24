@@ -66,6 +66,7 @@ import { DISCORD_TOOLS } from "./discord.js";
 import { GATEWAY_TOOLS } from "./gateway.js";
 import { ORG_TOOLS } from "./orgs.js";
 import { STUDIO_TOOLS } from "./studio.js";
+import { audit } from "./audit.js";
 import { SHOPIFY_TOOLS } from "./shopify.js";
 import { BOT_TOOLS } from "./bots.js";
 import { ACTION_POLICY_TOOLS } from "./actions.js";
@@ -80,6 +81,7 @@ export * from "./discord.js";
 export * from "./orgs.js";
 export * from "./studio.js";
 export * from "./shopify.js";
+export * from "./audit.js";
 export * from "./bots.js";
 export * from "./actions.js";
 export {
@@ -114,6 +116,7 @@ export const TOOLS: readonly ToolDef[] = [
   crawlSitemap,
   bulkAutofill,
   publishEntities,
+  audit,
   ...SHOPIFY_TOOLS,
   enablePublicMcp,
   mcpSettings,

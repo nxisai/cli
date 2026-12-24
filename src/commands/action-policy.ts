@@ -1,6 +1,6 @@
 /**
  * The owner's controls over agents that act on the site: `nxis actions policy [set]`,
- * `nxis actions agents [allow|block|forget]` and `nxis actions log`.
+ * `nxis actions agents [allow|block|forget]`, `nxis actions log` and `nxis actions revoke`.
  *
  * @remarks
  * Each command is one call to a provisioning tool, and its `--json` is that tool's answer with
@@ -18,6 +18,12 @@
  *   such requests claimed to be. `allow` needs a yes; so does `forget` on a blocked agent, which
  *   lifts the block. `block` doesn't: it is the safe direction.
  * - `nxis actions log` is `nxis_action_log`.
+ * - `nxis actions permissions [--all]` is `nxis_standing_permissions`: what people let agents do
+ *   on the site without asking them first, until a date. `nxis actions permissions revoke
+ *   <grant-id>` is `nxis_revoke_standing_permission`. It doesn't ask: it is the safe direction.
+ * - `nxis actions revoke <person-id>` is `nxis_revoke_visitor`: it ends a person's consent at the
+ *   business, so agents can't act for them there until they allow it again. It asks first, since
+ *   only the person can undo it; `--yes` says the user already agreed.
  *
  * Who may change these: anyone the organization's provisioning endpoint accepts, which is a member
  * of the organization with its API key. The endpoint refuses anyone else with 403, which exits 3
@@ -25,7 +31,7 @@
  */
 
 import type { Flags } from "../args.js";
-import { str } from "../args.js";
+import { bool, str } from "../args.js";
 import type { Ctx } from "../context.js";
 import { requireSite } from "../context.js";
 import { CliError, failed } from "../errors.js";
@@ -44,8 +50,12 @@ import {
   actionLog,
   actionPolicy,
   agentAccess,
+  revokeStandingPermission,
+  revokeVisitor,
   setActionPolicy,
+  standingPermissions,
   type ActionLogEntry,
+  type StandingPermission,
   type AgentAccessEntry,
   type PolicyRow,
   type SetActionPolicyResult,
@@ -421,6 +431,149 @@ export async function cmdActionsLog(ctx: Ctx, flags: Flags): Promise<void> {
     if (entries.length === 0) lines.push("Nothing in this period.");
     else lines.push(...entries.map(logLine));
     if (data?.next_page_token) lines.push("", dim(`More: \`nxis actions log … --page-token ${plainText(data.next_page_token)}\`.`));
+    return lines.join("\n");
+  });
+}
+
+/** A date as `2027-03-05`, or `-`. */
+function day(iso: string | null | undefined): string {
+  return iso ? iso.slice(0, 10) : "-";
+}
+
+/** The standing permissions as a table. */
+function permissionLines(list: StandingPermission[]): string[] {
+  if (list.length === 0) return ["None. People give one on the consent page, to an app that proves its key."];
+  return table(
+    ["Grant", "Person", "Agent", "Actions", "Until", "Status", "Key"],
+    list.map((p) => [
+      plainText(p.grant_id ?? ""),
+      plainText(p.person ?? ""),
+      plainText(p.agent_name || p.agent || ""),
+      (p.actions ?? []).map(plainText).join(","),
+      day(p.expires_at),
+      plainText(p.status ?? "") + (p.revoked_by ? ` (${plainText(p.revoked_by)})` : ""),
+      plainText(p.key_method ?? "-"),
+    ]),
+  );
+}
+
+/**
+ * Runs `nxis actions permissions [--all]`: the standing permissions people gave agents on the
+ * site. Active ones only, unless `--all`.
+ *
+ * @throws CliError `forbidden` (exit 3) when the endpoint refuses the caller.
+ */
+export async function cmdActionsPermissions(ctx: Ctx, flags: Flags): Promise<void> {
+  const all = bool(flags, "all");
+  const site = requireSite(ctx);
+  const { data } = await standingPermissions.run(ctx, all ? { include_ended: true } : {}).catch(policyRefusal);
+  const payload = { ok: true, ...data, site: data?.site ?? site };
+  ctx.io.emit(payload, () => {
+    const list = data?.permissions ?? [];
+    const lines = [`Standing permissions on ${site}${all ? "" : " (active)"}`, "", ...permissionLines(list)];
+    lines.push("", dim("An agent may do these for the person without asking them first. Anything else still asks them."));
+    if (list.length > 0) lines.push(dim("End one now: `nxis actions permissions revoke <grant>`."));
+    return lines.join("\n");
+  });
+}
+
+/**
+ * Runs `nxis actions permissions revoke <grant-id>`: ends the permission now.
+ *
+ * @throws CliError `invalid_input` (exit 1) without a grant id, or for one that isn't a standing
+ * permission's; `permission_not_found` (exit 2) for one the organization doesn't have;
+ * `forbidden` (exit 3).
+ */
+export async function cmdActionsPermissionRevoke(ctx: Ctx, grantId: string | undefined): Promise<void> {
+  const id = grantId?.trim();
+  if (!id) {
+    throw failed("Which permission? `nxis actions permissions revoke <grant>`, its id from `nxis actions permissions`.", "invalid_input", {
+      field: "grant_id",
+    });
+  }
+  const { data } = await revokeStandingPermission.run(ctx, { grant_id: id }).catch((err: unknown) => {
+    if (err instanceof CliError && err.reason === "tool_error") {
+      const said = err.details["tool_error"];
+      const reason = said && typeof said === "object" ? (said as Record<string, unknown>)["reason"] : undefined;
+      if (reason === "permission_not_found") {
+        throw new CliError(err.message, { exitCode: 2, reason: "permission_not_found", details: err.details });
+      }
+    }
+    return policyRefusal(err);
+  });
+  const payload = { ok: true, ...data };
+  ctx.io.emit(payload, () => {
+    const p = data?.permission;
+    const who = plainText(p?.agent_name || p?.agent || "The agent");
+    if (p?.revoked_by && p.revoked_by !== "owner") return `${plainText(id)} had already ended (${plainText(p.revoked_by)}). Nothing changed.`;
+    return `Revoked ${plainText(id)}. ${who} now asks the person before acting for them.`;
+  });
+}
+
+/** Arguments for `nxis actions revoke`. */
+export interface RevokeArgs {
+  person?: string;
+  agent?: string;
+  yes?: boolean;
+  /** For tests. */
+  asker?: Asker;
+}
+
+/**
+ * Runs `nxis actions revoke <person-id> [--agent <url|host>]`: ends the person's consent at the
+ * business, every agent's or only `--agent`'s.
+ *
+ * @remarks
+ * `<person-id>` is the `person` in `nxis actions log`, an id for this business only. It asks first:
+ * without a terminal it stops with `confirmation_required` (exit 2) unless `--yes`. Nothing to end
+ * is not an error: `revoked` is 0.
+ *
+ * @throws CliError `invalid_input` (exit 1) without a person or for one the server refuses;
+ * `confirmation_required` or `cancelled` (exit 2); `dry_run` (exit 0); `forbidden` (exit 3).
+ */
+export async function cmdActionsRevoke(ctx: Ctx, args: RevokeArgs): Promise<void> {
+  const person = args.person?.trim();
+  if (!person) {
+    throw failed("Whose consent? `nxis actions revoke <person-id>`, where <person-id> is the person's id in `nxis actions log`.", "invalid_input", {
+      field: "person",
+    });
+  }
+  if (person.length > 256 || /\s/.test(person)) {
+    throw failed(`\`${plainText(person)}\` isn't a person's id. Copy it from \`nxis actions log\`.`, "invalid_input", { field: "person" });
+  }
+  const agent = args.agent?.trim();
+  if (args.agent !== undefined && (!agent || agent.length > 300 || /\s/.test(agent))) {
+    throw failed("--agent takes a host such as claude.ai, or a client's URL.", "invalid_input", { field: "agent" });
+  }
+  const site = requireSite(ctx);
+  const input: Parameters<typeof revokeVisitor.run>[1] = { person, ...(agent ? { agent } : {}) };
+  if (!args.yes && !isDryRun()) {
+    const who = plainText(person);
+    const which = agent ? `${plainText(agent)}'s consent` : "every agent's consent";
+    await confirmOrStop(args.asker ?? terminalAsker, {
+      summary:
+        `${bold(`End ${which} for ${who} at this business`)}\n` +
+        "  Agents can't act for this person here until they allow it again. Only they can undo this.",
+      needsYes:
+        "This ends a person's consent at the business, and only that person can give it again, so it needs a yes. " +
+        "Tell the user whose consent ends, and once they agree, run again with --yes.",
+      question: `End ${which} for ${who}?`,
+      cancelled: "Cancelled. The person's consent is unchanged.",
+      details: { site, person, agent: agent ?? null },
+    });
+  }
+  const { data } = await revokeVisitor.run(ctx, input).catch(policyRefusal);
+  const payload = { ok: true, ...data, site: data?.site ?? site };
+  ctx.io.emit(payload, () => {
+    const lines: string[] = [];
+    const n = data?.revoked ?? 0;
+    if (n === 0) lines.push(`Nothing to end: ${plainText(person)} hasn't allowed ${agent ? plainText(agent) : "any agent"} to act for them at this business.`);
+    else {
+      lines.push(`Ended ${n === 1 ? "1 agent's" : `${n} agents'`} consent for ${plainText(person)}.`);
+      for (const a of data?.agents ?? []) lines.push(`  ${plainText(a)}`);
+      if ((data?.sites ?? []).length > 0) lines.push(dim(`Used at ${(data?.sites ?? []).map(plainText).join(", ")}.`));
+      lines.push(dim("Access already granted ends within about an hour."));
+    }
     return lines.join("\n");
   });
 }

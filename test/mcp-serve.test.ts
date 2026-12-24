@@ -246,7 +246,7 @@ function expectOnlyFrames(stdout: string): void {
 }
 
 describe("nxis mcp serve", () => {
-  it("lists all 63 tools with --toolsets all, with the server's names and schemas, and their annotations", async () => {
+  it("lists all 67 tools with --toolsets all, with the server's names and schemas, and their annotations", async () => {
     const s = await serve({ args: ["--toolsets", "all"] });
     try {
       expect(s.client.getServerVersion()?.name).toBe("nxis-onboarding");
@@ -256,7 +256,7 @@ describe("nxis mcp serve", () => {
 
       const { tools } = await s.client.listTools();
       expect(tools.map((t) => t.name)).toEqual(TOOLS.map((t) => t.name));
-      expect(tools).toHaveLength(63);
+      expect(tools).toHaveLength(67);
       for (const tool of tools) {
         const def = TOOLS.find((t) => t.name === tool.name)!;
         expect(tool.description).toBe(def.description);
@@ -282,7 +282,7 @@ describe("nxis mcp serve", () => {
     } finally {
       await s.close();
     }
-    expect(s.stderr()).toContain("20 tools (toolsets core,onboarding) on stdio");
+    expect(s.stderr()).toContain("21 tools (toolsets core,onboarding) on stdio");
     expect(fake.seen.filter((x) => x.method === "tools/call")).toEqual([]);
     expectOnlyFrames(s.stdout());
   });
@@ -297,7 +297,7 @@ describe("nxis mcp serve", () => {
     }
     const fromFlag = await serve({ args: ["--toolsets", "all"], env: { NXIS_MCP_TOOLSETS: "shopify" } });
     try {
-      expect((await fromFlag.client.listTools()).tools).toHaveLength(63);
+      expect((await fromFlag.client.listTools()).tools).toHaveLength(67);
     } finally {
       await fromFlag.close();
     }
